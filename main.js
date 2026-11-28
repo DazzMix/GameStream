@@ -16,6 +16,28 @@ app.commandLine.appendSwitch('ignore-gpu-blocklist');
 
 let win, chosen = null, listed = [], helper = null;
 
+// слежение за клавишей «нажми и говори»
+let keys = null;
+function stopKey() {
+  const k = keys;
+  keys = null;
+  k?.kill();
+}
+function watchKey(code) {
+  stopKey();
+  if (process.platform !== 'win32' || !Number.isInteger(code) || code < 1 || code > 254) return false;
+  const file = app.isPackaged ? path.join(process.resourcesPath, 'keywatch.exe') : path.join(__dirname, 'keywatch.exe');
+  const child = spawn(file, [String(code)], { windowsHide: true });
+  keys = child;
+  child.stdout.on('data', (d) => {
+    if (keys !== child || win.isDestroyed()) return;
+    for (const line of String(d).split(/\s+/).filter(Boolean)) win.webContents.send('key', line === '1');
+  });
+  child.stdin.on('error', () => {});
+  child.on('error', (e) => console.warn(e.message));
+  return true;
+}
+
 function stopAudio() {
   const h = helper;
   helper = null;
@@ -78,7 +100,7 @@ app.whenReady().then(() => {
   const origin = pathToFileURL(page).href;
 
   session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => {
-    done((details.requestingUrl || '').startsWith(origin) && ['media', 'display-capture', 'fullscreen'].includes(permission));
+    done((details.requestingUrl || '').startsWith(origin) && ['media', 'display-capture', 'fullscreen', 'speaker-selection'].includes(permission));
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -100,6 +122,8 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('audio-stop', stopAudio);
+  ipcMain.handle('key-watch', (e, code) => watchKey(code));
+  ipcMain.handle('key-stop', stopKey);
   ipcMain.handle('priority', (e, low) => setLowPriority(!!low));
   // открывается только страница релизов этого проекта
   ipcMain.handle('open-releases', () => shell.openExternal('https://github.com/DazzMix/GameStream/releases/latest'));
@@ -122,6 +146,7 @@ app.whenReady().then(() => {
   // крестик всегда закрывает программу полностью, даже во время трансляции
   win.on('close', () => {
     stopAudio();
+    stopKey();
     setTimeout(() => app.exit(0), 1500);
     win.destroy();
     app.quit();
@@ -130,4 +155,4 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', stopAudio);
+app.on('will-quit', () => { stopAudio(); stopKey(); });

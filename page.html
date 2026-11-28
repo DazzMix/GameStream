@@ -75,6 +75,14 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
 #sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 60vh; overflow: auto; margin-bottom: 10px; }
 #sources button { background: var(--raised); display: grid; gap: 4px; overflow-wrap: anywhere; }
 #sources img { width: 100%; }
+#voice-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; padding: 10px; background: var(--panel); }
+#voice-settings label { display: grid; gap: 4px; font-size: 13px; align-content: end; min-width: 0; }
+#users li { flex-wrap: wrap; }
+#users li span { flex: 1; min-width: 0; }
+#users li input { flex: 1; min-width: 0; padding: 0; margin-left: 39px; }
+#users li small { color: var(--muted); width: 38px; }
+#users li.speaking::before { box-shadow: 0 0 0 3px var(--mint); background: var(--mint); color: var(--ink); }
+#logout { align-self: flex-start; margin-top: auto; }
 </style>
 </head>
 <body>
@@ -91,9 +99,15 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
   <p class="version"></p>
 </form>
 <main id="app" hidden>
-  <aside><div class="brand"><div data-logo></div>GameStream</div><h3>Участники</h3><ul id="users"></ul><p class="version"></p></aside>
+  <aside><div class="brand"><div data-logo></div>GameStream</div><h3>Участники</h3><ul id="users"></ul><button type="button" id="logout" data-button="logout">Выйти</button><p class="version"></p></aside>
   <section>
     <div id="stage"></div>
+    <div id="voice-settings" hidden>
+      <label>Микрофон<select id="voice-mic"></select></label>
+      <label>Куда выводить звук<select id="voice-output"></select></label>
+      <label>Режим<select id="voice-mode"><option value="open">Микрофон всегда открыт</option><option value="ptt">Нажми и говори</option></select></label>
+      <label>Говорить, пока нажата<button type="button" id="voice-key"></button></label>
+    </div>
     <div id="settings" hidden>
       <label>Разрешение<select id="set-height"><option value="480">480p</option><option value="720">720p</option><option value="900">900p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="0">Как у источника</option></select></label>
       <label>Кадров в секунду<select id="set-fps"><option value="15">15</option><option value="30">30</option><option value="60" selected>60</option><option value="90">90</option><option value="120">120</option></select></label>
@@ -117,6 +131,7 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
         <option value="max">1440p 60 FPS</option>
         <option value="custom">Свои настройки</option>
       </select>
+      <button type="button" id="voice-button" data-button="mic">Голос</button>
       <button type="button" id="settings-button" data-button="settings">Настройки</button>
       <button id="share">Начать трансляцию</button>
       <button type="button" id="switch" data-button="windows" hidden>Сменить окно</button>

@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('desktop', {
   stopAudio: () => ipcRenderer.invoke('audio-stop'),
   setLowPriority: (low) => ipcRenderer.invoke('priority', low),
   openReleases: () => ipcRenderer.invoke('open-releases'),
+  watchKey: (code) => ipcRenderer.invoke('key-watch', code),
+  stopKey: () => ipcRenderer.invoke('key-stop'),
+  onKey: (fn) => ipcRenderer.on('key', (e, down) => fn(down)),
   onAudio: (fn) => ipcRenderer.on('audio-data', (e, chunk) => fn(chunk)),
   onAudioStatus: (fn) => ipcRenderer.on('audio-status', (e, status) => fn(status)),
 });

@@ -1,5 +1,10 @@
 // Свой проигрыватель: кнопки поверх видео, громкость до 200%, полный экран
 import { setIcon } from './ui.js';
+import { applyTo, onOutputChange } from './voice.js';
+
+// звук трансляций идёт на выбранное устройство вывода
+const toOutput = () => applyTo(context);
+onOutputChange(toOutput);
 
 let context = null;
 const load = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -66,7 +71,7 @@ export function createPlayer({ own, volumeKey, onWatch, onStop }) {
     if ((track?.id || null) === trackId) return;
     disconnect();
     if (!track) return;
-    context ||= new AudioContext();
+    if (!context) { context = new AudioContext(); toOutput(); }
     context.resume();
     source = context.createMediaStreamSource(new MediaStream([track]));
     gain = context.createGain();
@@ -84,7 +89,7 @@ export function createPlayer({ own, volumeKey, onWatch, onStop }) {
   video.ondblclick = toggleFull;
   pip.hidden = !document.pictureInPictureEnabled;
   pip.onclick = () => (document.pictureInPictureElement === video ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(console.warn);
-  watch.onclick = () => { context ||= new AudioContext(); context.resume(); onWatch?.(); };
+  watch.onclick = () => { if (!context) { context = new AudioContext(); toOutput(); } context.resume(); onWatch?.(); };
   stop.onclick = () => onStop?.();
 
   // панель прячется, когда мышь не двигается

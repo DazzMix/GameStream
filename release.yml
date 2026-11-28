@@ -1,0 +1,41 @@
+# Собирает GameStream.exe и GameStream.html и публикует релиз.
+# Запуск: вкладка Actions -> Release -> Run workflow (или пуш тега вида v1.4.0).
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Version
+        run: |
+          VERSION=$(node -p "require('./app/package.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $VERSION in app/package.json"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Compiler
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64
+      - name: Interface
+        run: npm ci && node build.js
+      - name: Windows helpers
+        run: |
+          x86_64-w64-mingw32-g++ -O2 -static -std=c++17 native/audiocap.cpp -o app/audiocap.exe -lole32 -luuid
+          x86_64-w64-mingw32-g++ -O2 -static native/keywatch.cpp -o app/keywatch.exe -luser32
+      - name: Application
+        working-directory: app
+        run: npm install && npx electron-builder --win portable --x64 --publish never
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/index.html GameStream.html
+          gh release create "v$VERSION" app/dist/GameStream.exe GameStream.html --title "GameStream $VERSION" --generate-notes --target "$GITHUB_SHA"

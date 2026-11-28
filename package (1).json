@@ -1,18 +1,16 @@
 {
-  "name": "p2p",
-  "version": "1.3.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "dependencies": {
-    "@fontsource/unbounded": "^5.3.0",
-    "esbuild": "^0.28.2",
-    "lucide-static": "^1.83.0",
-    "trystero": "^0.27.0"
+  "name": "game-stream",
+  "version": "1.4.0",
+  "description": "P2P game streaming",
+  "author": "user",
+  "main": "main.js",
+  "devDependencies": { "electron": "45.5.0", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "local.gamestream",
+    "productName": "GameStream",
+    "files": ["main.js", "preload.js", "index.html", "icon.png"],
+    "extraResources": [{ "from": "audiocap.exe", "to": "audiocap.exe" }, { "from": "keywatch.exe", "to": "keywatch.exe" }],
+    "win": { "target": "portable", "signAndEditExecutable": false, "icon": "icon.png" },
+    "portable": { "artifactName": "GameStream.exe" }
   }
 }

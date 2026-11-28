@@ -5,13 +5,18 @@ import { decorate, setIcon } from './ui.js';
 import { createPcmTrack } from './audio.js';
 import { describe } from './stats.js';
 import { createPlayer } from './player.js';
+import { setupVoice, setVoice, removeVoice, hasVoice, volumeOf, setVolume, toggleMic, micState, speakers, resetVoice } from './voice.js';
+import * as sounds from './sounds.js';
 
 const $ = (id) => document.getElementById(id);
 const peers = new Map();
 const myId = 'self';
-let room, chatAction, stateAction, watchAction, screen = null, mic = null;
+let room, chatAction, stateAction, watchAction, screen = null;
+let roomConfig = null, reconnecting = false, lonelySince = 0;
+// чьи трансляции смотрели: после обрыва просмотр возобновится сам
+const resume = new Set();
 let pcm = null, starting = false;
-const myState = () => ({ name: $('name').value, screenId: screen?.id || null, muted: !mic?.getAudioTracks()[0].enabled });
+const myState = () => ({ name: $('name').value, screenId: screen?.id || null, micId: micState().stream?.id || null, muted: !micState().on });
 const sendState = (target) => stateAction.send(myState(), target ? { target } : undefined);
 const signal = (id, data) => watchAction.send(data.watch, { target: id });
 
@@ -40,8 +45,10 @@ try {
   }
 } catch (e) { console.debug(e.message); }
 
-$('login').onsubmit = (e) => {
+let leaving = null;
+$('login').onsubmit = async (e) => {
   e.preventDefault();
+  await leaving;
   try {
     if ($('remember').checked) localStorage.setItem('login', JSON.stringify({ name: $('name').value, password: $('password').value }));
     else localStorage.removeItem('login');
@@ -58,7 +65,22 @@ $('login').onsubmit = (e) => {
   // ретранслятор нужен, когда прямое соединение не устанавливается
   if (relay) config.turnConfig = [relay];
   if (typeof TEST_RELAYS !== 'undefined') config.relayConfig = { urls: TEST_RELAYS };
-  room = joinRoom(config, 'main');
+  roomConfig = config;
+  connect();
+  setupVoice({
+    // трансляция и новые участники получают уже новую дорожку
+    replace: (old, fresh) => room.replaceTrack(old, fresh),
+    report: (text) => addChat('Система', text),
+    onChange: render,
+  });
+
+  $('login').hidden = true;
+  $('app').hidden = false;
+  render();
+};
+
+function connect() {
+  room = joinRoom(roomConfig, 'main');
   room.onError(() => addChat('Система', 'Не удалось соединиться с участником. Проверьте интернет и пароль.'));
   chatAction = room.makeAction('chat');
   stateAction = room.makeAction('state');
@@ -67,11 +89,13 @@ $('login').onsubmit = (e) => {
   room.onPeerJoin(({ peerId: id }) => {
     getPeer(id);
     sendState(id);
-    if (mic) room.addStream(mic, { target: id });
+    const { stream } = micState();
+    if (stream) room.addStream(stream, { target: id });
     render();
   });
   room.onPeerLeave(({ peerId: id }) => {
-    peers.get(id)?.audio.forEach((a) => a.remove());
+    if (peers.get(id)?.watching) resume.add(id);
+    removeVoice(id);
     peers.delete(id);
     retuneAll();
     render();
@@ -87,9 +111,10 @@ $('login').onsubmit = (e) => {
   stateAction.onMessage((s, { peerId }) => {
     const p = getPeer(peerId);
     const restarted = p.screenId !== s.screenId;
-    Object.assign(p, { name: String(s.name).slice(0, 32), screenId: s.screenId, muted: !!s.muted });
+    Object.assign(p, { name: String(s.name).slice(0, 32), screenId: s.screenId, micId: s.micId, muted: !!s.muted });
     if (!p.screenId) p.watching = false;
-    if (p.watching && restarted) signal(peerId, { watch: true });
+    if (p.screenId && resume.delete(peerId)) { p.watching = true; signal(peerId, { watch: true }); }
+    else if (p.watching && restarted) signal(peerId, { watch: true });
     render();
   });
   watchAction.onMessage((watch, { peerId }) => {
@@ -98,17 +123,81 @@ $('login').onsubmit = (e) => {
     updateScreenFor(p);
     retuneAll();
   });
-  chatAction.onMessage((text, { peerId }) => addChat(getPeer(peerId).name, String(text).slice(0, 2000)));
+  chatAction.onMessage((text, { peerId }) => {
+    addChat(getPeer(peerId).name, String(text).slice(0, 2000));
+    sounds.received();
+  });
+}
 
-  $('login').hidden = true;
-  $('app').hidden = false;
+// заново входим в сеть: после обрыва интернета старые соединения не оживают
+async function reconnect(reason) {
+  if (!roomConfig || reconnecting || !navigator.onLine) return;
+  reconnecting = true;
+  lonelySince = 0;
+  if (reason) addChat('Система', reason);
+  for (const [id, p] of peers) {
+    if (p.watching) resume.add(id);
+    removeVoice(id);
+  }
+  peers.clear();
   render();
-};
+  const config = roomConfig;
+  try {
+    await Promise.race([room.leave(), new Promise((r) => setTimeout(r, 3000))]);
+    // пока отключались, пользователь мог выйти
+    if (roomConfig === config) connect();
+  } catch (e) {
+    console.warn(e.message);
+    addChat('Система', 'Не удалось переподключиться: ' + e.message);
+  }
+  reconnecting = false;
+  render();
+}
+addEventListener('offline', () => { if (roomConfig) addChat('Система', 'Пропал интернет. Переподключусь, когда он вернётся.'); });
+addEventListener('online', () => setTimeout(() => reconnect('Интернет вернулся, переподключаюсь…'), 1500));
+
+// если все участники пропали и не возвращаются, пробуем войти заново
+let hadPeers = false;
+setInterval(() => {
+  if (!roomConfig) return;
+  if (peers.size) { hadPeers = true; lonelySince = 0; return; }
+  if (!hadPeers) return;
+  lonelySince ||= Date.now();
+  if (Date.now() - lonelySince > (typeof TEST_LONELY !== 'undefined' ? TEST_LONELY : 45000)) {
+    hadPeers = false;
+    reconnect();
+  }
+}, 1000);
+
+// выход на экран авторизации
+async function logout() {
+  if (!roomConfig) return;
+  stopShare();
+  const old = room;
+  roomConfig = null;
+  room = null;
+  for (const timer of tuning.values()) clearTimeout(timer);
+  tuning.clear();
+  resetVoice();
+  peers.clear();
+  resume.clear();
+  hadPeers = false;
+  lonelySince = 0;
+  for (const t of tiles.values()) t.destroy();
+  tiles.clear();
+  renderUsers([]);
+  $('log').replaceChildren();
+  $('settings').hidden = $('voice-settings').hidden = true;
+  $('app').hidden = true;
+  $('login').hidden = false;
+  leaving = Promise.race([old.leave(), new Promise((r) => setTimeout(r, 3000))]).catch(console.warn);
+}
+$('logout').onclick = logout;
 
 function getPeer(id) {
   let p = peers.get(id);
   if (!p) {
-    p = { id, name: 'Игрок', screenId: null, muted: true, streams: new Map(), audio: new Map(),
+    p = { id, name: 'Игрок', screenId: null, micId: null, muted: true, streams: new Map(),
       sent: null, watching: false, wanted: false };
     peers.set(id, p);
   }
@@ -144,7 +233,7 @@ function videoBitrate() {
 }
 
 async function apply(id) {
-  const pc = room.getPeers()[id]?.connection;
+  const pc = room?.getPeers()[id]?.connection;
   if (!pc || !screen || !peers.get(id)?.sent) return true;
   if (pc.signalingState !== 'stable') return false;
   let done = true;
@@ -260,6 +349,13 @@ $('share').onclick = async () => {
   }
   starting = false;
   if (!screen) return;
+  // пока выбирали окно, пользователь мог выйти
+  if (!roomConfig) {
+    screen.getTracks().forEach((t) => t.stop());
+    screen = null;
+    closePcm();
+    return;
+  }
   const video = screen.getVideoTracks()[0];
   video.contentHint = contentHint();
   video.onended = stopShare;
@@ -333,17 +429,15 @@ function stopShare() {
 
 $('mic').onclick = async () => {
   try {
-    if (!mic) {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      room.addStream(mic);
-    } else {
-      const t = mic.getAudioTracks()[0];
-      t.enabled = !t.enabled;
-    }
+    const { created } = await toggleMic();
+    if (!roomConfig) return resetVoice();
+    if (created) room.addStream(micState().stream);
   } catch (e) { return addChat('Система', 'Микрофон недоступен: ' + e.message); }
   sendState();
   render();
 };
+
+$('voice-button').onclick = () => { $('voice-settings').hidden = !$('voice-settings').hidden; $('settings').hidden = true; };
 
 // расширенные настройки
 const controls = { height: 'set-height', fps: 'set-fps', mbps: 'set-mbps', total: 'set-total', codec: 'set-codec',
@@ -415,7 +509,7 @@ $('preset').onchange = () => {
   for (const [key, value] of Object.entries(preset)) $(controls[key]).value = value;
   changed();
 };
-$('settings-button').onclick = () => { $('settings').hidden = !$('settings').hidden; };
+$('settings-button').onclick = () => { $('settings').hidden = !$('settings').hidden; $('voice-settings').hidden = true; };
 if (window.desktop) $('audio-note').textContent = '«Авто»: при выборе окна передаётся только звук этой программы, при выборе экрана — всё, кроме Discord и этого приложения.';
 else {
   $('set-game').closest('label').hidden = true;
@@ -465,6 +559,7 @@ $('send').onsubmit = (e) => {
   if (!text) return;
   chatAction.send(text);
   addChat($('name').value, text);
+  sounds.sent();
   $('text').value = '';
 };
 
@@ -476,6 +571,43 @@ function addChat(name, text) {
   $('log').append(line);
   $('log').scrollTop = $('log').scrollHeight;
 }
+
+const rows = new Map();
+function renderUsers(list) {
+  for (const [id, row] of rows) if (!list.some((u) => u.id === id)) { row.item.remove(); rows.delete(id); }
+  for (const user of list) {
+    let row = rows.get(user.id);
+    if (!row) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      const volume = document.createElement('input');
+      Object.assign(volume, { type: 'range', min: 0, max: 200, step: 5 });
+      const percent = document.createElement('small');
+      item.append(label, volume, percent);
+      volume.oninput = () => { setVolume(user.id, Number(volume.value)); percent.textContent = volume.value + '%'; };
+      $('users').append(item);
+      row = { item, label, volume, percent };
+      rows.set(user.id, row);
+    }
+    row.item.dataset.id = user.id;
+    row.item.dataset.initial = [...user.text][0].toUpperCase();
+    row.label.textContent = user.text;
+    const audible = user.id !== myId && hasVoice(user.id);
+    row.volume.hidden = row.percent.hidden = !audible;
+    if (audible) {
+      row.volume.setAttribute('aria-label', 'Громкость голоса: ' + user.name);
+      row.volume.value = volumeOf(user.name);
+      row.percent.textContent = row.volume.value + '%';
+    }
+  }
+}
+
+// подсветка говорящих
+setInterval(() => {
+  if (!roomConfig) return;
+  const active = speakers();
+  for (const [id, row] of rows) row.item.classList.toggle('speaking', active.has(id));
+}, 100);
 
 const tiles = new Map();
 function tile(key, options) {
@@ -489,8 +621,9 @@ function tile(key, options) {
 }
 
 function render() {
+  if (!roomConfig) return;
   const used = new Set();
-  const users = [`${$('name').value} (вы) ${mic?.getAudioTracks()[0].enabled ? '🎤' : '🔇'}${screen ? ' 🔴' : ''}`];
+  const users = [{ id: myId, name: $('name').value, text: `${$('name').value} (вы) ${micState().on ? '🎤' : '🔇'}${screen ? ' 🔴' : ''}` }];
   if (screen) {
     if (current.preview) {
       used.add(myId);
@@ -498,16 +631,9 @@ function render() {
     }
   }
   for (const p of peers.values()) {
-    users.push(`${p.name} ${p.muted ? '🔇' : '🎤'}${p.screenId ? ' 🔴' : ''}`);
-    // всё, что не экран, — это голос
-    for (const [id, stream] of p.streams) {
-      if (id === p.screenId || !stream.getAudioTracks().length || stream.getVideoTracks().length || p.audio.has(id)) continue;
-      const a = new Audio();
-      a.autoplay = true;
-      a.srcObject = stream;
-      document.body.append(a);
-      p.audio.set(id, a);
-    }
+    // голос — поток микрофона, номер которого участник сообщил сам
+    setVoice(p.id, p.name, p.micId ? p.streams.get(p.micId) : null);
+    users.push({ id: p.id, name: p.name, text: `${p.name} ${p.muted ? '🔇' : '🎤'}${p.screenId ? ' 🔴' : ''}` });
     if (!p.screenId) continue;
     used.add(p.id);
     const toggle = (watching) => () => {
@@ -520,14 +646,10 @@ function render() {
   }
   for (const [key, t] of tiles) if (!used.has(key)) { t.destroy(); tiles.delete(key); }
   if (!screen || !peers.size) $('status').textContent = peers.size ? '' : 'Ждём остальных… (поиск может занять до минуты)';
-  $('users').replaceChildren(...users.map((u) => {
-    const item = Object.assign(document.createElement('li'), { textContent: u });
-    item.dataset.initial = [...u][0].toUpperCase();
-    return item;
-  }));
+  renderUsers(users);
   $('switch').hidden = !screen;
   setIcon($('share'), screen ? 'stop' : 'share', screen ? 'Остановить трансляцию' : 'Начать трансляцию');
   $('share').classList.toggle('danger', !!screen);
-  const talking = !!mic?.getAudioTracks()[0].enabled;
+  const talking = micState().on;
   setIcon($('mic'), talking ? 'mic' : 'micOff', talking ? 'Выключить микрофон' : 'Включить микрофон');
 }
