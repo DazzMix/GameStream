@@ -1,0 +1,12 @@
+<svg class="logo" viewBox="0 0 120 120" role="img" aria-label="GameStream" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="60" cy="60" r="52" fill="none" stroke="#38d6b5" stroke-opacity=".35" stroke-width="3" stroke-dasharray="4 9" stroke-linecap="round">
+    <animateTransform attributeName="transform" type="rotate" from="0 60 60" to="360 60 60" dur="24s" repeatCount="indefinite"/>
+  </circle>
+  <g transform="rotate(-28 60 60)">
+    <path id="orbit" d="M8 60a52 21 0 1 0 104 0a52 21 0 1 0 -104 0" fill="none" stroke="#8b9cff" stroke-width="3"/>
+    <circle r="7" fill="#8b9cff"><animateMotion dur="3.6s" repeatCount="indefinite" path="M8 60a52 21 0 1 0 104 0a52 21 0 1 0 -104 0"/></circle>
+    <circle r="5" fill="#ff5470"><animateMotion dur="3.6s" begin="-1.8s" repeatCount="indefinite" path="M8 60a52 21 0 1 0 104 0a52 21 0 1 0 -104 0"/></circle>
+  </g>
+  <circle cx="60" cy="60" r="22" fill="#38d6b5"/>
+  <path d="M54 49.5v21a2 2 0 0 0 3 1.7l16-10.5a2 2 0 0 0 0-3.4l-16-10.5a2 2 0 0 0-3 1.7z" fill="#0f1320"/>
+</svg>

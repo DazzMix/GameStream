@@ -1,0 +1,12 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('desktop', {
+  sources: () => ipcRenderer.invoke('sources'),
+  choose: (id) => ipcRenderer.invoke('choose', id),
+  startAudio: (sourceId) => ipcRenderer.invoke('audio-start', sourceId),
+  stopAudio: () => ipcRenderer.invoke('audio-stop'),
+  setLowPriority: (low) => ipcRenderer.invoke('priority', low),
+  openReleases: () => ipcRenderer.invoke('open-releases'),
+  onAudio: (fn) => ipcRenderer.on('audio-data', (e, chunk) => fn(chunk)),
+  onAudioStatus: (fn) => ipcRenderer.on('audio-status', (e, status) => fn(status)),
+});

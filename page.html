@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Трансляции</title>
+<style>:root { --ink: #0f1320; --panel: #171c2e; --raised: #222942; --line: #2d3555; --text: #e9ecf8; --muted: #98a0bd; --mint: #38d6b5; --peri: #8b9cff; --live: #ff5470; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ink); color: var(--text); font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+[hidden] { display: none !important; }
+h1, h3 { font-family: Unbounded, "Segoe UI", sans-serif; font-weight: 600; margin: 0; }
+h1 { font-size: 26px; } h3 { font-size: 13px; }
+input, button, select { font: inherit; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised); color: var(--text); }
+button { cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; transition: background .15s, border-color .15s; }
+button:hover { border-color: var(--peri); }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+button svg { width: 17px; height: 17px; flex: none; }
+button.primary, #share, .watch { background: var(--mint); border-color: var(--mint); color: var(--ink); font-weight: 600; }
+button.danger, #share.danger { background: var(--live); border-color: var(--live); color: var(--ink); }
+input[type="checkbox"], input[type="range"] { accent-color: var(--mint); }
+#login { width: min(380px, calc(100% - 32px)); margin: 5vh auto; display: grid; gap: 10px; padding: 28px; background: var(--panel); border-radius: 20px; text-align: center; }
+#login [data-logo] { width: 132px; margin: 0 auto; }
+#login label, #login details { text-align: left; }
+#login summary { cursor: pointer; color: var(--muted); }
+#login details input { width: 100%; margin-top: 8px; }
+#error { color: var(--live); margin: 0; min-height: 1em; }
+.version { color: var(--muted); font-size: 12px; margin: 0; }
+#update { position: fixed; z-index: 5; left: 50%; top: 10px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; background: var(--peri); color: var(--ink); padding: 8px 8px 8px 16px; border-radius: 14px; font-weight: 600; white-space: nowrap; }
+main { display: grid; grid-template-columns: 220px 1fr 300px; height: 100dvh; }
+aside, #chat { background: var(--panel); padding: 16px; overflow: auto; }
+aside { display: flex; flex-direction: column; gap: 18px; }
+.brand { display: flex; align-items: center; gap: 8px; font: 600 14px Unbounded, sans-serif; }
+.brand [data-logo] { width: 34px; flex: none; }
+ul { list-style: none; padding: 0; margin: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+li { display: flex; align-items: center; gap: 9px; overflow-wrap: anywhere; }
+li::before { content: attr(data-initial); flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--raised); color: var(--mint); display: grid; place-items: center; font-weight: 700; }
+section, #chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#chat { position: relative; overflow: hidden; }
+.chat-logo { position: absolute; top: 50%; left: 50%; width: 170px; transform: translate(-50%, -50%); pointer-events: none; opacity: .9; transition: opacity .4s; }
+#chat:has(#log p) .chat-logo { opacity: .14; }
+#log, #send { position: relative; }
+#stage { flex: 1; overflow: auto; display: grid; gap: 12px; padding: 14px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-content: start; }
+.player { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16 / 9; align-self: start; }
+.player video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.player:fullscreen { border-radius: 0; aspect-ratio: auto; }
+.player .top, .player .bar { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; transition: opacity .2s; }
+.player .top { top: 0; background: linear-gradient(#000c, #0000); pointer-events: none; }
+.player .bar { bottom: 0; background: linear-gradient(#0000, #000d); }
+.player .bar button { background: #0008; padding: 6px 10px; }
+.player .bar .stop { background: var(--live); border-color: var(--live); color: var(--ink); font-weight: 600; }
+.player .spacer { flex: 1; }
+.player .volume { width: 130px; min-width: 60px; padding: 0; accent-color: var(--mint); }
+.player .percent { font-size: 13px; min-width: 42px; }
+.player .live { background: var(--live); color: var(--ink); border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700; }
+.player .watch { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 12px 28px; }
+.player .stats { display: none; position: absolute; top: 40px; left: 10px; right: 10px; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
+.player.show-stats .stats { display: block; }
+.player.idle:not(.waiting) .top, .player.idle:not(.waiting) .bar { opacity: 0; }
+.player.idle:not(.waiting) { cursor: none; }
+.player.idle:focus-within .bar { opacity: 1; }
+#login label { font-size: 14px; display: flex; gap: 8px; align-items: center; }
+nav { display: flex; gap: 8px; padding: 12px 14px; flex-wrap: wrap; background: var(--panel); border-top: 1px solid var(--line); }
+#log { flex: 1; overflow: auto; overflow-wrap: anywhere; }
+#send input { width: 100%; }
+@media (max-width: 800px) {
+  main { grid-template-columns: 1fr; height: auto; }
+  #chat { height: 50vh; }
+}
+#status { align-self: center; color: var(--muted); font-size: 13px; }
+#settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; padding: 10px; background: var(--panel); max-height: 45vh; overflow: auto; }
+#settings label { display: grid; gap: 4px; font-size: 13px; align-content: end; }
+#audio-note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13px; }
+.stats { display: block; white-space: pre-line; color: var(--muted); margin: 4px 0; }
+dialog { background: var(--panel); color: var(--text); border: 0; border-radius: 10px; max-width: 800px; width: 90vw; }
+#sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 60vh; overflow: auto; margin-bottom: 10px; }
+#sources button { background: var(--raised); display: grid; gap: 4px; overflow-wrap: anywhere; }
+#sources img { width: 100%; }
+</style>
+</head>
+<body>
+<div id="update" role="status" hidden><span id="update-text"></span><button type="button" id="update-button" data-button="download">Скачать</button></div>
+<form id="login">
+  <div data-logo></div>
+  <h1>GameStream</h1>
+  <input id="name" placeholder="Ваше имя" required maxlength="32">
+  <input id="password" type="password" placeholder="Общий пароль компании" required>
+  <label><input type="checkbox" id="remember" checked> Запомнить имя и пароль</label>
+  <details><summary>Ретранслятор (если без него не соединяется)</summary><input id="relay" type="password" placeholder="адрес:порт|логин|пароль" autocomplete="off" aria-label="Код ретранслятора"></details>
+  <button class="primary">Войти</button>
+  <p id="error"></p>
+  <p class="version"></p>
+</form>
+<main id="app" hidden>
+  <aside><div class="brand"><div data-logo></div>GameStream</div><h3>Участники</h3><ul id="users"></ul><p class="version"></p></aside>
+  <section>
+    <div id="stage"></div>
+    <div id="settings" hidden>
+      <label>Разрешение<select id="set-height"><option value="480">480p</option><option value="720">720p</option><option value="900">900p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="0">Как у источника</option></select></label>
+      <label>Кадров в секунду<select id="set-fps"><option value="15">15</option><option value="30">30</option><option value="60" selected>60</option><option value="90">90</option><option value="120">120</option></select></label>
+      <label>Битрейт на зрителя: <b id="out-mbps"></b><input type="range" id="set-mbps" min="1" max="50" step="1" value="12"></label>
+      <label>Общий лимит отдачи<select id="set-total"><option value="0" selected>Без лимита</option><option value="5">5 Мбит/с</option><option value="10">10 Мбит/с</option><option value="20">20 Мбит/с</option><option value="30">30 Мбит/с</option><option value="50">50 Мбит/с</option><option value="100">100 Мбит/с</option></select></label>
+      <label>Кодек<select id="set-codec"><option value="auto" selected>Авто (видеокарта, если может)</option><option value="h264">H264</option><option value="vp9">VP9</option><option value="av1">AV1</option><option value="vp8">VP8</option></select></label>
+      <label>При слабой сети<select id="set-priority"><option value="balanced" selected>Баланс</option><option value="smooth">Сохранять плавность</option><option value="sharp">Сохранять чёткость</option></select></label>
+      <label>Звук трансляции<select id="set-audio"><option value="auto" selected>Авто (без Discord)</option><option value="system">Весь системный звук</option><option value="none">Без звука</option></select></label>
+      <label>Качество звука<select id="set-audio-kbps"><option value="96">96 кбит/с</option><option value="128">128 кбит/с</option><option value="192" selected>192 кбит/с</option><option value="256">256 кбит/с</option><option value="320">320 кбит/с</option></select></label>
+      <label>Буфер при просмотре<select id="set-buffer"><option value="0" selected>Авто</option><option value="100">100 мс</option><option value="250">250 мс</option><option value="500">500 мс</option><option value="1000">1 секунда</option></select></label>
+      <label><span><input type="checkbox" id="set-preview"> Показывать мне свою трансляцию (нагружает ПК)</span></label>
+      <label><span><input type="checkbox" id="set-game"> Приоритет игре (стрим уступает процессор)</span></label>
+      <p id="audio-note"></p>
+    </div>
+    <nav>
+      <select id="preset">
+        <option value="game">Игра на среднем ПК (720p 60)</option>
+        <option value="low">720p 30 FPS</option>
+        <option value="medium">720p 60 FPS</option>
+        <option value="high" selected>1080p 60 FPS</option>
+        <option value="max">1440p 60 FPS</option>
+        <option value="custom">Свои настройки</option>
+      </select>
+      <button type="button" id="settings-button" data-button="settings">Настройки</button>
+      <button id="share">Начать трансляцию</button>
+      <button type="button" id="switch" data-button="windows" hidden>Сменить окно</button>
+      <button id="mic">Включить микрофон</button>
+      <span id="status"></span>
+    </nav>
+  </section>
+  <div id="chat">
+    <div class="chat-logo" data-logo></div>
+    <div id="log" style="flex:1;overflow:auto;overflow-wrap:anywhere"></div>
+    <form id="send"><input id="text" placeholder="Сообщение" maxlength="2000" autocomplete="off"></form>
+  </div>
+</main>
+<dialog id="picker">
+  <form method="dialog"><h3>Что транслировать?</h3><div id="sources"></div><button value="">Отмена</button></form>
+</dialog>
+<script>/*JS*/</script>
+</body>
+</html>

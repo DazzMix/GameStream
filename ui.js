@@ -1,0 +1,39 @@
+// Оформление: значки (Lucide), шрифт заголовков (Unbounded), анимированный логотип
+import share from 'lucide-static/icons/monitor-up.svg';
+import stop from 'lucide-static/icons/square.svg';
+import mic from 'lucide-static/icons/mic.svg';
+import micOff from 'lucide-static/icons/mic-off.svg';
+import settings from 'lucide-static/icons/settings-2.svg';
+import windows from 'lucide-static/icons/app-window.svg';
+import volume from 'lucide-static/icons/volume-2.svg';
+import muted from 'lucide-static/icons/volume-x.svg';
+import info from 'lucide-static/icons/info.svg';
+import pip from 'lucide-static/icons/picture-in-picture-2.svg';
+import full from 'lucide-static/icons/maximize.svg';
+import download from 'lucide-static/icons/download.svg';
+import logo from './logo.svg';
+import cyrillic from '@fontsource/unbounded/files/unbounded-cyrillic-600-normal.woff2';
+import latin from '@fontsource/unbounded/files/unbounded-latin-600-normal.woff2';
+
+const icons = { share, stop, mic, micOff, settings, windows, volume, muted, info, pip, full, download };
+
+// значок и подпись; без подписи кнопка остаётся только со значком
+export function setIcon(button, name, label = '') {
+  const key = name + '|' + label;
+  if (button.dataset.icon === key) return;
+  button.dataset.icon = key;
+  button.innerHTML = icons[name];
+  if (label) button.append(Object.assign(document.createElement('span'), { textContent: label }));
+}
+
+export function decorate() {
+  const face = (url, range) => `@font-face { font-family: Unbounded; font-weight: 600; font-display: swap; src: url(${url}) format('woff2'); unicode-range: ${range}; }`;
+  document.head.append(Object.assign(document.createElement('style'), {
+    textContent: face(cyrillic, 'U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116') + face(latin, 'U+0000-00FF, U+2000-206F'),
+  }));
+  for (const el of document.querySelectorAll('[data-logo]')) {
+    el.innerHTML = logo;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) el.querySelector('svg').pauseAnimations();
+  }
+  for (const el of document.querySelectorAll('[data-button]')) setIcon(el, el.dataset.button, el.textContent.trim());
+}
