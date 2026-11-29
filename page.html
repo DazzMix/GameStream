@@ -72,13 +72,33 @@ nav { display: flex; gap: 8px; padding: 12px 14px; flex-wrap: wrap; background: 
 .emoji-tabs button, .emoji-tones button { flex: 1; min-width: 0; font-size: 17px; }
 .emoji-grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); align-content: start; }
 .emoji-grid p { grid-column: 1 / -1; color: var(--muted); text-align: center; margin: 20px 0; }
+
+#fx-settings .group { grid-column: 1 / -1; margin: 6px 0 0; color: var(--mint); font-weight: 600; }
+#fx-settings select, #fx-settings .hotkey { width: 100%; }
+.msg { position: relative; margin: 6px 0; padding: 2px 6px; border-radius: 8px; }
+.msg:hover { background: #ffffff0a; }
+.msg.mention { background: #38d6b522; box-shadow: inset 3px 0 var(--mint); }
+.chat-img { display: block; max-width: 100%; max-height: 220px; margin-top: 4px; border-radius: 8px; cursor: zoom-in; }
+.reacts { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.react { padding: 0 7px; font-size: 12px; border-radius: 10px; }
+.react.mine { border-color: var(--mint); }
+.react-add { position: absolute; top: 0; right: 2px; padding: 0 6px; border-radius: 8px; border-color: transparent; background: transparent; opacity: 0; font-size: 13px; }
+.msg:hover .react-add, .react-add:focus-visible { opacity: 1; }
+.react-pop { position: absolute; z-index: 4; right: 0; top: 100%; display: flex; gap: 2px; padding: 4px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px #0008; }
+.react-pop button { padding: 2px 5px; font-size: 18px; border-color: transparent; background: transparent; }
+#mention-list { position: absolute; z-index: 3; left: 8px; right: 8px; bottom: 64px; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+#mention-list button { justify-content: flex-start; border: 0; border-radius: 0; background: transparent; }
+#mention-list button:hover { background: var(--line); }
+#viewer { max-width: 92vw; } #viewer img { max-width: 100%; max-height: 80vh; display: block; margin: 0 auto 10px; }
+#rec.danger { background: var(--live); border-color: var(--live); color: var(--ink); font-weight: 600; }
+#update button + button { margin-left: -4px; }
 @media (max-width: 800px) {
   main { grid-template-columns: 1fr; height: auto; }
   #chat { height: 50vh; }
 }
 #status { align-self: center; color: var(--muted); font-size: 13px; }
-#settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; padding: 10px; background: var(--panel); max-height: 45vh; overflow: auto; }
-#settings label { display: grid; gap: 4px; font-size: 13px; align-content: end; }
+#settings, #fx-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; padding: 10px; background: var(--panel); max-height: 45vh; overflow: auto; }
+#settings label, #fx-settings label { display: grid; gap: 4px; font-size: 13px; align-content: end; }
 #audio-note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13px; }
 .stats { display: block; white-space: pre-line; color: var(--muted); margin: 4px 0; }
 dialog { background: var(--panel); color: var(--text); border: 0; border-radius: 10px; max-width: 800px; width: 90vw; }
@@ -130,13 +150,28 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
       <label>Буфер при просмотре<select id="set-buffer"><option value="0" selected>Авто</option><option value="100">100 мс</option><option value="250">250 мс</option><option value="500">500 мс</option><option value="1000">1 секунда</option></select></label>
       <label><span><input type="checkbox" id="set-preview"> Показывать мне свою трансляцию (нагружает ПК)</span></label>
       <label><span><input type="checkbox" id="set-game"> Приоритет игре (стрим уступает процессор)</span></label>
-      <label id="overlay-label" data-desktop><span><input type="checkbox" id="set-overlay" checked> Чат поверх игры во время трансляции (оверлей)</span></label>
-      <label data-desktop><span><input type="checkbox" id="set-flash" checked> Вспышка на экране, когда в чат пишут 💡</span></label>
-      <label data-desktop><span><input type="checkbox" id="set-ring" checked> Звон в ушах при вспышке</span></label>
-      <label><span><input type="checkbox" id="set-snd-in" checked> Звук входящих сообщений</span></label>
-      <label><span><input type="checkbox" id="set-snd-out" checked> Звук моих сообщений</span></label>
-      <label>Громкость звуков чата: <b id="out-snd"></b><input type="range" id="set-snd-vol" min="0" max="100" step="5" value="100"></label>
       <p id="audio-note"></p>
+    </div>
+    <div id="fx-settings" hidden>
+      <p class="group" data-desktop>Оверлей поверх игры</p>
+      <label data-desktop><span><input type="checkbox" data-pref="overlay" checked> Показывать чат поверх игры во время трансляции</span></label>
+      <label data-desktop>Угол экрана<select data-pref="corner"><option value="tr" selected>Справа вверху</option><option value="tl">Слева вверху</option><option value="br">Справа внизу</option><option value="bl">Слева внизу</option></select></label>
+      <label data-desktop>Размер облачков<select data-pref="size"><option value="0.85">Маленький</option><option value="1" selected>Обычный</option><option value="1.25">Крупный</option><option value="1.5">Очень крупный</option></select></label>
+      <label data-desktop>Прозрачность: <b id="out-opacity"></b><input type="range" data-pref="opacity" min="30" max="100" step="5" value="100"></label>
+      <label data-desktop>Сколько висит сообщение<select data-pref="life"><option value="0.6">Недолго</option><option value="1" selected>Обычно</option><option value="1.6">Дольше</option><option value="2.5">Очень долго</option></select></label>
+      <label data-desktop><span><input type="checkbox" data-pref="ostats" checked> Зрители и качество связи в оверлее</span></label>
+      <label data-desktop>Скрыть или показать оверлей<button type="button" id="hk-overlay" class="hotkey"></button></label>
+      <label data-desktop>Режим «не беспокоить»<button type="button" id="hk-dnd" class="hotkey"></button></label>
+      <p class="group">Эффекты, звуки, уведомления</p>
+      <label data-desktop><span><input type="checkbox" data-pref="effects" checked> Эффекты по смайликам: 💡 вспышка, 💣 взрыв, ❄️ снег, 🎉 конфетти</span></label>
+      <label data-desktop><span><input type="checkbox" data-pref="ring" checked> Звуки эффектов (звон после вспышки, взрыв)</span></label>
+      <label><span><input type="checkbox" id="set-dnd"> Не беспокоить: без эффектов, звуков и уведомлений</span></label>
+      <label><span><input type="checkbox" data-pref="sndIn" checked> Звук входящих сообщений</span></label>
+      <label><span><input type="checkbox" data-pref="sndOut" checked> Звук моих сообщений</span></label>
+      <label>Громкость звуков чата: <b id="out-snd"></b><input type="range" data-pref="sndVol" min="0" max="100" step="5" value="100"></label>
+      <label><span><input type="checkbox" data-pref="notifyLive" checked> Уведомлять, когда кто-то начал трансляцию</span></label>
+      <p class="group" data-desktop>Обновления</p>
+      <label data-desktop><span><input type="checkbox" data-pref="autoupdate" checked> Скачивать новые версии автоматически</span></label>
     </div>
     <nav>
       <select id="preset">
@@ -148,9 +183,11 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
         <option value="custom">Свои настройки</option>
       </select>
       <button type="button" id="voice-button" data-button="mic">Голос</button>
+      <button type="button" id="fx-button" data-button="sparkles">Чат и оверлей</button>
       <button type="button" id="settings-button" data-button="settings">Настройки</button>
       <button id="share">Начать трансляцию</button>
       <button type="button" id="switch" data-button="windows" hidden>Сменить окно</button>
+      <button type="button" id="rec" data-button="rec" hidden>Запись</button>
       <button id="mic">Включить микрофон</button>
       <span id="status"></span>
     </nav>
@@ -159,9 +196,11 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
     <div class="chat-logo" data-logo></div>
     <div id="log" style="flex:1;overflow:auto;overflow-wrap:anywhere"></div>
     <div id="emoji-panel" hidden></div>
-    <form id="send"><input id="text" placeholder="Сообщение" maxlength="2000" autocomplete="off"><button type="button" id="emoji-button" data-button="smile" title="Смайлики" aria-label="Смайлики"></button></form>
+    <div id="mention-list" hidden></div>
+    <form id="send"><input id="text" placeholder="Сообщение" maxlength="2000" autocomplete="off"><button type="button" id="attach-button" data-button="attach" title="Прикрепить картинку или gif (можно вставить из буфера Ctrl+V)" aria-label="Прикрепить картинку"></button><button type="button" id="emoji-button" data-button="smile" title="Смайлики" aria-label="Смайлики"></button><input type="file" id="attach-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden></form>
   </div>
 </main>
+<dialog id="viewer"><form method="dialog"><img id="viewer-img" alt=""><button>Закрыть</button></form></dialog>
 <dialog id="picker">
   <form method="dialog"><h3>Что транслировать?</h3><div id="sources"></div><button value="">Отмена</button></form>
 </dialog>

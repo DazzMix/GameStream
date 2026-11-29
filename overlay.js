@@ -1,26 +1,42 @@
 // Оверлей с чатом поверх игры (только в приложении для Windows)
 import { extractEmoji } from './emoji.js';
+import { pref, num } from './prefs.js';
 
 const available = () => !!window.desktop?.overlayShow;
 let shown = false;
 
+// смайлик → особый эффект на весь экран
+const EFFECTS = { '💡': 'flash', '💣': 'bomb', '❄': 'snow', '🎉': 'confetti' };
+
+export function pushConfig() {
+  if (!available()) return;
+  window.desktop.overlayConfig({ corner: pref('corner'), scale: num('size'), opacity: num('opacity'), life: num('life'), stats: pref('ostats') });
+}
+
 // показывать оверлей, пока идёт трансляция и стоит галочка; повторный вызов переносит его на нужный монитор
 export function syncOverlay(streaming) {
   if (!available()) return;
-  const want = !!streaming && document.getElementById('set-overlay').checked;
-  if (want) window.desktop.overlayShow();
+  const want = !!streaming && pref('overlay');
+  if (want) { window.desktop.overlayShow(); pushConfig(); }
   else if (shown) window.desktop.overlayHide();
   shown = want;
 }
 
-const checked = (id) => document.getElementById(id).checked;
-const isBulb = (e) => e.replace(/\uFE0F/g, '') === '💡';
-
-export function overlayChat(name, text) {
+export function overlayChat(name, text, { mention = false, dnd = false } = {}) {
   if (!shown) return;
-  let emoji = extractEmoji(text);
-  // 💡 в чате — вспышка, как от светошумовой гранаты в CS:GO; сама лампочка при этом не прыгает
-  const flash = checked('set-flash') && emoji.some(isBulb);
-  if (flash) emoji = emoji.filter((e) => !isBulb(e));
-  window.desktop.overlayChat({ name, text, emoji, flash, ring: flash && checked('set-ring') });
+  let emoji = dnd ? [] : extractEmoji(text);
+  const fx = [];
+  // смайлики с эффектами не прыгают: вместо этого играет эффект (вспышка, взрыв, снег, конфетти)
+  if (pref('effects') && !dnd) {
+    emoji = emoji.filter((e) => {
+      const effect = EFFECTS[e.replace(/️/g, '')];
+      if (!effect) return true;
+      if (!fx.includes(effect)) fx.push(effect);
+      return false;
+    });
+  }
+  window.desktop.overlayChat({ name, text, emoji, fx, ring: pref('ring') && !dnd, mention });
 }
+
+export const overlayStats = (text, warn) => { if (shown && pref('ostats')) window.desktop.overlayStats({ text, warn }); };
+export const overlayNotice = (text) => { if (shown) window.desktop.overlayNotice(text); };

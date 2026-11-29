@@ -1,19 +1,23 @@
 import { joinRoom } from 'trystero';
 import { current, TunedPeerConnection, probeEncoders } from './media.js';
 import { parseRelay, newerRelease, RELEASES_PAGE } from './util.js';
-import { decorate, setIcon } from './ui.js';
+import { decorate, setIcon, pauseLogos } from './ui.js';
 import { createPcmTrack } from './audio.js';
-import { describe } from './stats.js';
+import { describe, numbers } from './stats.js';
 import { createPlayer } from './player.js';
 import { setupVoice, setVoice, removeVoice, hasVoice, volumeOf, setVolume, toggleMic, micState, speakers, resetVoice } from './voice.js';
 import * as sounds from './sounds.js';
 import { setupEmoji } from './emoji.js';
-import { syncOverlay, overlayChat } from './overlay.js';
+import { syncOverlay, overlayChat, overlayStats, overlayNotice, pushConfig } from './overlay.js';
+import { setupPrefs, pref, num } from './prefs.js';
+import { addMessage, addSystem, clearChat, setupChat, setReaction, setupMentions, prepareImage, mentions, newId, validId, validImage } from './chat.js';
+import { startRecording, stopRecording, continueRecording, isRecording } from './record.js';
 
 const $ = (id) => document.getElementById(id);
 const peers = new Map();
 const myId = 'self';
-let room, chatAction, stateAction, watchAction, screen = null;
+let room, chatAction, reactAction, stateAction, watchAction, screen = null;
+const dnd = () => $('set-dnd').checked;
 let roomConfig = null, reconnecting = false, lonelySince = 0;
 // чьи трансляции смотрели: после обрыва просмотр возобновится сам
 const resume = new Set();
@@ -25,15 +29,52 @@ const signal = (id, data) => watchAction.send(data.watch, { target: id });
 // оформление, версия и проверка обновлений при запуске
 decorate();
 for (const el of document.querySelectorAll('.version')) el.textContent = 'Версия ' + APP_VERSION;
-setTimeout(() => newerRelease(APP_VERSION).then((release) => {
-  if (!release) return;
+// обновления: приложение само скачивает новую версию и заменяет себя после перезапуска; в браузере только сообщает
+let pendingUpdate = null, updateAction = null;
+function banner(text, label, action, disabled = false) {
   $('update').hidden = false;
-  $('update-text').textContent = `Доступна версия ${release}`;
-}), 1500);
-$('update-button').onclick = () => {
-  if (window.desktop) window.desktop.openReleases();
-  else window.open(RELEASES_PAGE, '_blank', 'noopener');
-};
+  $('update-text').textContent = text;
+  setIcon($('update-button'), 'download', label);
+  $('update-button').disabled = disabled;
+  updateAction = action;
+}
+async function downloadUpdate() {
+  const v = pendingUpdate.version;
+  banner(`Скачиваю версию ${v}… 0%`, 'Скачивание', null, true);
+  try {
+    await window.desktop.updateDownload();
+    banner(`Версия ${v} скачана`, 'Перезапустить и обновить', applyUpdate);
+  } catch (e) {
+    banner('Не удалось скачать обновление: ' + String(e.message).replace(/^.*Error: /, ''), 'Страница релизов', () => window.desktop.openReleases());
+  }
+}
+async function applyUpdate() {
+  if (screen && !confirm('Сейчас идёт трансляция, она прервётся. Перезапустить и обновить?')) return;
+  if (isRecording()) await stopRecording();
+  await window.desktop.updateApply();
+}
+window.desktop?.onUpdateProgress((p) => { if (pendingUpdate) $('update-text').textContent = `Скачиваю версию ${pendingUpdate.version}… ${Math.round(p * 100)}%`; });
+async function checkUpdates() {
+  if (window.desktop) {
+    const u = await window.desktop.updateCheck();
+    if (!u || pendingUpdate) return;
+    pendingUpdate = u;
+    if (!u.canInstall) banner(`Доступна версия ${u.version}`, 'Скачать', () => window.desktop.openReleases());
+    else if (pref('autoupdate')) downloadUpdate();
+    else banner(`Доступна версия ${u.version}`, 'Скачать и обновить', downloadUpdate);
+    return;
+  }
+  const release = await newerRelease(APP_VERSION);
+  if (release) banner(`Доступна версия ${release}`, 'Скачать', () => window.open(RELEASES_PAGE, '_blank', 'noopener'));
+}
+$('update-button').onclick = () => updateAction?.();
+setTimeout(() => checkUpdates().catch(console.debug), 2500);
+setInterval(() => { if (!pendingUpdate) checkUpdates().catch(console.debug); }, 6 * 3600 * 1000);
+
+// анимацию логотипа останавливаем, пока окно не в фокусе
+const idle = () => pauseLogos(document.hidden || !document.hasFocus());
+for (const ev of ['blur', 'focus']) addEventListener(ev, idle);
+document.addEventListener('visibilitychange', idle);
 
 // данные ретранслятора хранятся только на этом устройстве
 try { $('relay').value = localStorage.getItem('relay') || ''; } catch (e) { console.debug(e.message); }
@@ -68,6 +109,7 @@ $('login').onsubmit = async (e) => {
   if (relay) config.turnConfig = [relay];
   if (typeof TEST_RELAYS !== 'undefined') config.relayConfig = { urls: TEST_RELAYS };
   roomConfig = config;
+  if (!window.desktop && 'Notification' in window && Notification.permission === 'default' && pref('notifyLive')) Notification.requestPermission().catch(console.debug);
   connect();
   setupVoice({
     // трансляция и новые участники получают уже новую дорожку
@@ -85,6 +127,7 @@ function connect() {
   room = joinRoom(roomConfig, 'main');
   room.onError(() => addChat('Система', 'Не удалось соединиться с участником. Проверьте интернет и пароль.'));
   chatAction = room.makeAction('chat');
+  reactAction = room.makeAction('react');
   stateAction = room.makeAction('state');
   watchAction = room.makeAction('watch');
 
@@ -113,10 +156,13 @@ function connect() {
   stateAction.onMessage((s, { peerId }) => {
     const p = getPeer(peerId);
     const restarted = p.screenId !== s.screenId;
+    const wentLive = !p.screenId && !!s.screenId && p.known;
+    p.known = true;
     Object.assign(p, { name: String(s.name).slice(0, 32), screenId: s.screenId, micId: s.micId, muted: !!s.muted });
     if (!p.screenId) p.watching = false;
     if (p.screenId && resume.delete(peerId)) { p.watching = true; signal(peerId, { watch: true }); }
     else if (p.watching && restarted) signal(peerId, { watch: true });
+    if (wentLive) notifyLive(p.name);
     render();
   });
   watchAction.onMessage((watch, { peerId }) => {
@@ -125,11 +171,17 @@ function connect() {
     updateScreenFor(p);
     retuneAll();
   });
-  chatAction.onMessage((text, { peerId }) => {
-    const name = getPeer(peerId).name, message = String(text).slice(0, 2000);
-    addChat(name, message);
-    overlayChat(name, message);
-    sounds.received();
+  chatAction.onMessage((data, { peerId }) => {
+    const msg = parseChat(data);
+    if (!msg) return;
+    const name = getPeer(peerId).name;
+    const mention = mentions(msg.text, $('name').value);
+    addMessage({ id: msg.id, name, text: msg.text, img: msg.img, mention });
+    overlayChat(name, msg.text || '🖼 изображение', { mention, dnd: dnd() });
+    if (!dnd()) (mention ? sounds.mention : sounds.received)();
+  });
+  reactAction.onMessage((r, { peerId }) => {
+    if (r && validId(r.id) && typeof r.emoji === 'string') setReaction(r.id, r.emoji, getPeer(peerId).name, r.on === true);
   });
 }
 
@@ -190,8 +242,8 @@ async function logout() {
   for (const t of tiles.values()) t.destroy();
   tiles.clear();
   renderUsers([]);
-  $('log').replaceChildren();
-  $('settings').hidden = $('voice-settings').hidden = true;
+  clearChat();
+  $('settings').hidden = $('voice-settings').hidden = $('fx-settings').hidden = true;
   $('app').hidden = true;
   $('login').hidden = false;
   leaving = Promise.race([old.leave(), new Promise((r) => setTimeout(r, 3000))]).catch(console.warn);
@@ -389,7 +441,7 @@ async function switchSource() {
         if (pcm && screen === active) await window.desktop.startAudio(id);
       }
     } else next = await capture();
-    if (next && screen === active) { await replaceTracks(next); syncOverlay(true); }
+    if (next && screen === active) { await replaceTracks(next); syncOverlay(true); if (isRecording()) await continueRecording(screen); }
     else next?.getTracks().forEach((t) => t.stop());
   } catch (e) {
     if (e.name !== 'NotAllowedError') addChat('Система', 'Не удалось сменить окно: ' + e.message);
@@ -422,6 +474,7 @@ async function replaceTracks(next) {
 
 function stopShare() {
   if (!screen) return;
+  if (isRecording()) stopRecording().then(() => addChat('Система', 'Запись сохранена в папке «Видео\\GameStream».')).catch(console.warn);
   screen.getTracks().forEach((t) => t.stop());
   closePcm();
   peers.forEach((p) => { p.wanted = false; updateScreenFor(p); });
@@ -443,7 +496,12 @@ $('mic').onclick = async () => {
   render();
 };
 
-$('voice-button').onclick = () => { $('voice-settings').hidden = !$('voice-settings').hidden; $('settings').hidden = true; };
+// панели настроек открываются по одной
+function togglePanel(id) {
+  for (const name of ['voice-settings', 'settings', 'fx-settings']) $(name).hidden = name === id ? !$(name).hidden : true;
+}
+$('voice-button').onclick = () => togglePanel('voice-settings');
+$('fx-button').onclick = () => togglePanel('fx-settings');
 
 // расширенные настройки
 const controls = { height: 'set-height', fps: 'set-fps', mbps: 'set-mbps', total: 'set-total', codec: 'set-codec',
@@ -455,29 +513,85 @@ $('set-game').onchange = () => {
   try { localStorage.setItem('gameFirst', $('set-game').checked ? '1' : '0'); } catch (e) { console.debug(e.message); }
   applyPriority();
 };
-// оверлей с чатом поверх игры, вспышка и звуки чата
-const flags = { overlay: 'set-overlay', flash: 'set-flash', ring: 'set-ring', sndIn: 'set-snd-in', sndOut: 'set-snd-out' };
-function loadFlags() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('chatFx') || '{}');
-    for (const [key, id] of Object.entries(flags)) if (typeof saved[key] === 'boolean') $(id).checked = saved[key];
-    if (Number.isFinite(saved.volume)) $('set-snd-vol').value = Math.min(100, Math.max(0, saved.volume));
-  } catch (e) { console.debug(e.message); }
+// настройки чата, оверлея и звуков
+function applyPrefs(key) {
+  sounds.options.incoming = pref('sndIn');
+  sounds.options.outgoing = pref('sndOut');
+  sounds.options.volume = num('sndVol') / 100;
+  $('out-snd').textContent = pref('sndVol') + '%';
+  $('out-opacity').textContent = pref('opacity') + '%';
+  if (key === 'sndVol') sounds.preview();
+  if (key === 'overlay') syncOverlay(!!screen);
+  else if (key == null || ['corner', 'size', 'opacity', 'life', 'ostats'].includes(key)) pushConfig();
 }
-function applyFlags() {
-  sounds.options.incoming = $('set-snd-in').checked;
-  sounds.options.outgoing = $('set-snd-out').checked;
-  sounds.options.volume = Number($('set-snd-vol').value) / 100;
-  $('out-snd').textContent = $('set-snd-vol').value + '%';
-  try {
-    localStorage.setItem('chatFx', JSON.stringify({ ...Object.fromEntries(Object.entries(flags).map(([k, id]) => [k, $(id).checked])), volume: Number($('set-snd-vol').value) }));
-  } catch (e) { console.debug(e.message); }
+setupPrefs(applyPrefs);
+$('set-dnd').onchange = () => overlayNotice(dnd() ? 'Не беспокоить: включено' : 'Не беспокоить: выключено');
+
+// горячие клавиши (работают и в игре)
+const HOTKEYS = { overlay: 'Ctrl+Shift+O', dnd: 'Ctrl+Shift+D' };
+let hotkeys = { ...HOTKEYS };
+try { Object.assign(hotkeys, JSON.parse(localStorage.getItem('hotkeys') || '{}')); } catch (e) { console.debug(e.message); }
+function applyHotkeys() {
+  for (const name of Object.keys(HOTKEYS)) $('hk-' + name).textContent = hotkeys[name] || 'не задано';
+  window.desktop?.setHotkeys(hotkeys).then((result) => {
+    for (const name of Object.keys(HOTKEYS)) if (hotkeys[name] && result[name] === false) $('hk-' + name).textContent = hotkeys[name] + ' (занято)';
+  });
+  try { localStorage.setItem('hotkeys', JSON.stringify(hotkeys)); } catch (e) { console.debug(e.message); }
 }
-loadFlags();
-applyFlags();
-for (const id of Object.values(flags)) $(id).onchange = () => { applyFlags(); if (id === 'set-overlay') syncOverlay(!!screen); };
-$('set-snd-vol').oninput = applyFlags;
-$('set-snd-vol').onchange = () => sounds.preview();
+const KEY_NAMES = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert' };
+const keyName = (code) => /^Key([A-Z])$/.exec(code)?.[1] || /^Digit(\d)$/.exec(code)?.[1] || (/^F([1-9]|1\d|2[0-4])$/.test(code) ? code : KEY_NAMES[code]);
+function captureHotkey(name) {
+  $('hk-' + name).textContent = 'Нажмите сочетание… (Esc — отмена, Backspace — убрать)';
+  const finish = () => { removeEventListener('keydown', onKey, true); applyHotkeys(); };
+  function onKey(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') return finish();
+    if (e.key === 'Backspace' || e.key === 'Delete') { hotkeys[name] = ''; return finish(); }
+    const key = keyName(e.code);
+    const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean);
+    if (!key || !mods.length) return;
+    hotkeys[name] = [...mods, key].join('+');
+    finish();
+  }
+  addEventListener('keydown', onKey, true);
+}
+for (const name of Object.keys(HOTKEYS)) $('hk-' + name).onclick = () => captureHotkey(name);
+if (window.desktop) {
+  applyHotkeys();
+  window.desktop.onHotkey((name) => {
+    if (name !== 'dnd') return;
+    $('set-dnd').checked = !dnd();
+    $('set-dnd').onchange();
+  });
+}
+
+// уведомление, что кто-то начал трансляцию
+function notifyLive(name) {
+  if (!pref('notifyLive') || dnd()) return;
+  sounds.live();
+  addChat('Система', `${name} начал трансляцию`);
+  overlayNotice(`${name} начал трансляцию`);
+  if (document.hasFocus()) return;
+  if (window.desktop) window.desktop.notify({ title: 'GameStream', body: `${name} начал трансляцию` });
+  else if ('Notification' in window && Notification.permission === 'granted') new Notification('GameStream', { body: `${name} начал трансляцию` });
+}
+
+// запись трансляции
+$('rec').onclick = async () => {
+  $('rec').disabled = true;
+  try {
+    if (isRecording()) {
+      await stopRecording();
+      addChat('Система', 'Запись сохранена в папке «Видео\\GameStream».');
+    } else if (screen) {
+      await startRecording(screen);
+      addChat('Система', 'Запись идёт. Голос из микрофона в неё не попадает.');
+    }
+  } catch (e) { addChat('Система', 'Запись не удалась: ' + e.message); }
+  $('rec').disabled = false;
+  render();
+};
 setupEmoji({ button: $('emoji-button'), panel: $('emoji-panel'), input: $('text') });
 const PRESETS = {
   game: { height: 720, fps: 60, mbps: 5, priority: 'smooth', codec: 'auto' },
@@ -543,7 +657,7 @@ $('preset').onchange = () => {
   for (const [key, value] of Object.entries(preset)) $(controls[key]).value = value;
   changed();
 };
-$('settings-button').onclick = () => { $('settings').hidden = !$('settings').hidden; $('voice-settings').hidden = true; };
+$('settings-button').onclick = () => togglePanel('settings');
 if (window.desktop) $('audio-note').textContent = '«Авто»: при выборе окна передаётся только звук этой программы, при выборе экрана — всё, кроме Discord и этого приложения.';
 else {
   $('set-game').closest('label').hidden = true;
@@ -586,26 +700,62 @@ setInterval(async () => {
   }
   if (tiles.has(myId)) tiles.get(myId).stats.textContent = mine.join('\n') || 'Пока никто не смотрит';
   else if (screen) $('status').textContent = mine.join(' | ') || 'Вы в эфире, пока никто не смотрит';
+  if (screen) {
+    const viewers = [...peers.values()].filter((p) => p.sent);
+    const n = viewers.map((p) => numbers.get(p.id + 'out')).filter(Boolean);
+    let text = `👁 ${viewers.length}`;
+    if (n.length) {
+      text += ` · ${n.reduce((a, x) => a + x.mbps, 0).toFixed(1)} Мбит/с · ${Math.min(...n.map((x) => x.fps))} FPS`;
+      const rtt = Math.max(...n.map((x) => x.rtt ?? 0));
+      if (rtt) text += ` · ${rtt} мс`;
+    }
+    overlayStats(text, n.some((x) => x.limited));
+  }
 }, 1000);
+
+function parseChat(data) {
+  // старые версии присылали просто строку
+  if (typeof data === 'string') return { id: null, text: data.slice(0, 2000), img: null };
+  if (!data || typeof data !== 'object') return null;
+  const text = typeof data.text === 'string' ? data.text.slice(0, 2000) : '';
+  const img = validImage(data.img) ? data.img : null;
+  return text || img ? { id: validId(data.id) ? data.id : null, text, img } : null;
+}
 
 $('send').onsubmit = (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
-  if (!text) return;
-  chatAction.send(text);
-  addChat($('name').value, text);
+  if (!text || !chatAction) return;
+  const id = newId();
+  chatAction.send({ id, text });
+  addMessage({ id, name: $('name').value, text, own: true });
   sounds.sent();
   $('text').value = '';
 };
 
-function addChat(name, text) {
-  const line = document.createElement('p');
-  const b = document.createElement('b');
-  b.textContent = name + ': ';
-  line.append(b, text);
-  $('log').append(line);
-  $('log').scrollTop = $('log').scrollHeight;
+let lastImage = 0;
+async function sendImage(file) {
+  if (!chatAction || Date.now() - lastImage < 1500) return;
+  lastImage = Date.now();
+  try {
+    const img = await prepareImage(file);
+    const id = newId();
+    chatAction.send({ id, text: '', img });
+    addMessage({ id, name: $('name').value, text: '', img, own: true });
+    sounds.sent();
+  } catch (e) { addChat('Система', 'Не удалось отправить изображение: ' + e.message); }
 }
+const imageOf = (list) => [...(list || [])].find((f) => f.type.startsWith('image/'));
+$('attach-button').onclick = () => $('attach-file').click();
+$('attach-file').onchange = () => { const f = $('attach-file').files[0]; $('attach-file').value = ''; if (f) sendImage(f); };
+$('text').addEventListener('paste', (e) => { const f = imageOf(e.clipboardData?.files); if (f) { e.preventDefault(); sendImage(f); } });
+$('chat').addEventListener('dragover', (e) => e.preventDefault());
+$('chat').addEventListener('drop', (e) => { e.preventDefault(); const f = imageOf(e.dataTransfer?.files); if (f) sendImage(f); });
+setupChat({ myName: () => $('name').value, sendReaction: (r) => reactAction?.send(r) });
+setupMentions({ input: $('text'), list: $('mention-list'), names: () => [...peers.values()].map((p) => p.name) });
+
+// системные сообщения
+function addChat(name, text) { addSystem(name, text); }
 
 const rows = new Map();
 function renderUsers(list) {
@@ -639,7 +789,7 @@ function renderUsers(list) {
 
 // подсветка говорящих
 setInterval(() => {
-  if (!roomConfig) return;
+  if (!roomConfig || !document.hasFocus()) return;
   const active = speakers();
   for (const [id, row] of rows) row.item.classList.toggle('speaking', active.has(id));
 }, 100);
@@ -683,6 +833,9 @@ function render() {
   if (!screen || !peers.size) $('status').textContent = peers.size ? '' : 'Ждём остальных… (поиск может занять до минуты)';
   renderUsers(users);
   $('switch').hidden = !screen;
+  $('rec').hidden = !window.desktop || !screen;
+  setIcon($('rec'), 'rec', isRecording() ? 'Остановить запись' : 'Запись');
+  $('rec').classList.toggle('danger', isRecording());
   setIcon($('share'), screen ? 'stop' : 'share', screen ? 'Остановить трансляцию' : 'Начать трансляцию');
   $('share').classList.toggle('danger', !!screen);
   const talking = micState().on;

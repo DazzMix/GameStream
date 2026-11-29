@@ -1,5 +1,7 @@
 // Сводка по соединению для подписи под видео
 const previous = new Map();
+// последние числа по каждому соединению (для оверлея)
+export const numbers = new Map();
 
 // source — отправитель или получатель текущей видеодорожки
 export async function describe(source, direction, key) {
@@ -13,6 +15,7 @@ export async function describe(source, direction, key) {
   const last = previous.get(key);
   previous.set(key, { bytes, time: rtp.timestamp });
   const mbps = last && rtp.timestamp > last.time ? Math.max(0, (bytes - last.bytes) * 8 / (rtp.timestamp - last.time) / 1000) : 0;
+  numbers.set(key, { mbps, fps: Math.round(rtp.framesPerSecond || 0), rtt: null, limited: !!{ cpu: 1, bandwidth: 1 }[rtp.qualityLimitationReason] });
   const parts = [`${rtp.frameWidth}×${rtp.frameHeight}`, `${Math.round(rtp.framesPerSecond || 0)} FPS`, `${mbps.toFixed(1)} Мбит/с`];
   const codec = byId.get(rtp.codecId)?.mimeType;
   if (codec) parts.push(codec.split('/')[1]);
@@ -21,7 +24,7 @@ export async function describe(source, direction, key) {
   if (pair) {
     const relay = [pair.localCandidateId, pair.remoteCandidateId].some((id) => byId.get(id)?.candidateType === 'relay');
     parts.push(relay ? 'через ретранслятор' : 'напрямую');
-    if (pair.currentRoundTripTime != null) parts.push(`пинг ${Math.round(pair.currentRoundTripTime * 1000)} мс`);
+    if (pair.currentRoundTripTime != null) { numbers.get(key).rtt = Math.round(pair.currentRoundTripTime * 1000); parts.push(`пинг ${numbers.get(key).rtt} мс`); }
   }
   if (direction === 'out') {
     if (rtp.powerEfficientEncoder != null) parts.push(rtp.powerEfficientEncoder ? 'кодирует видеокарта' : 'кодирует процессор');

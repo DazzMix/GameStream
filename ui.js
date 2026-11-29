@@ -13,11 +13,14 @@ import full from 'lucide-static/icons/maximize.svg';
 import download from 'lucide-static/icons/download.svg';
 import logout from 'lucide-static/icons/log-out.svg';
 import smile from 'lucide-static/icons/smile.svg';
+import sparkles from 'lucide-static/icons/sparkles.svg';
+import rec from 'lucide-static/icons/circle-dot.svg';
+import attach from 'lucide-static/icons/paperclip.svg';
 import logo from './logo.svg';
 import cyrillic from '@fontsource/unbounded/files/unbounded-cyrillic-600-normal.woff2';
 import latin from '@fontsource/unbounded/files/unbounded-latin-600-normal.woff2';
 
-const icons = { share, stop, mic, micOff, settings, windows, volume, muted, info, pip, full, download, logout, smile };
+const icons = { share, stop, mic, micOff, settings, windows, volume, muted, info, pip, full, download, logout, smile, sparkles, rec, attach };
 
 // значок и подпись; без подписи кнопка остаётся только со значком
 export function setIcon(button, name, label = '') {
@@ -28,6 +31,14 @@ export function setIcon(button, name, label = '') {
   if (label) button.append(Object.assign(document.createElement('span'), { textContent: label }));
 }
 
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// анимация логотипа стоит, пока окно не в фокусе (например, во время игры): так она ничего не рисует впустую
+export function pauseLogos(paused) {
+  for (const svg of document.querySelectorAll('[data-logo] svg')) {
+    if (paused || reduced) svg.pauseAnimations(); else svg.unpauseAnimations();
+  }
+}
+
 export function decorate() {
   const face = (url, range) => `@font-face { font-family: Unbounded; font-weight: 600; font-display: swap; src: url(${url}) format('woff2'); unicode-range: ${range}; }`;
   document.head.append(Object.assign(document.createElement('style'), {
@@ -35,7 +46,7 @@ export function decorate() {
   }));
   for (const el of document.querySelectorAll('[data-logo]')) {
     el.innerHTML = logo;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) el.querySelector('svg').pauseAnimations();
+    if (reduced) el.querySelector('svg').pauseAnimations();
   }
   for (const el of document.querySelectorAll('[data-button]')) setIcon(el, el.dataset.button, el.textContent.trim());
 }

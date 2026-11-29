@@ -1,4 +1,6 @@
-const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, screen: displays } = require('electron');
+const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, net, Notification, globalShortcut, screen: displays } = require('electron');
+const fs = require('fs');
+const updater = require('./updater');
 const os = require('os');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -16,20 +18,39 @@ app.commandLine.appendSwitch('ignore-gpu-blocklist');
 
 let win, chosen = null, listed = [], helper = null, overlay = null;
 
-// оверлей с чатом поверх игры: прозрачное окно на весь монитор, мышь пропускает, в трансляцию не попадает
+// оверлей с чатом поверх игры: прозрачное окно, мышь пропускает, в трансляцию не попадает.
+// Обычно окно маленькое (только угол с сообщениями), на весь монитор оно растягивается лишь на время эффектов
+const overlayCfg = { corner: 'tr', scale: 1 };
+let overlayBase = null, overlayFull = false, overlayHidden = false, lastConfig = null;
+
 function overlayDisplay() {
   const id = listed.find((s) => s.id === chosen)?.display_id;
   const all = displays.getAllDisplays();
   // для экрана — именно он, для окна — монитор, где сейчас курсор (игрок обычно там)
   return (id && all.find((d) => String(d.id) === id)) || displays.getDisplayNearestPoint(displays.getCursorScreenPoint());
 }
+function overlayRect() {
+  const b = overlayBase;
+  if (overlayFull) return b;
+  const k = overlayCfg.scale;
+  const width = Math.round(Math.min(b.width, 360 * k)), height = Math.round(Math.min(b.height, 720 * k));
+  return {
+    x: overlayCfg.corner.endsWith('r') ? b.x + b.width - width : b.x,
+    y: overlayCfg.corner.startsWith('t') ? b.y : b.y + b.height - height,
+    width, height,
+  };
+}
+const toOverlay = (msg) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay-msg', msg); };
+
 function showOverlay() {
-  const { bounds } = overlayDisplay();
+  overlayBase = overlayDisplay().bounds;
+  overlayFull = false;
   if (overlay && !overlay.isDestroyed()) {
-    overlay.setBounds(bounds);
+    overlay.setBounds(overlayRect());
     return;
   }
-  overlay = new BrowserWindow({ ...bounds, transparent: true, frame: false, focusable: false, skipTaskbar: true, hasShadow: false,
+  overlayHidden = false;
+  overlay = new BrowserWindow({ ...overlayRect(), transparent: true, frame: false, focusable: false, skipTaskbar: true, hasShadow: false,
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, show: false,
     webPreferences: { backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', preload: path.join(__dirname, 'overlay-preload.js') } });
   const self = overlay;
@@ -40,14 +61,60 @@ function showOverlay() {
   self.setContentProtection(true);
   self.webContents.on('will-navigate', (e) => e.preventDefault());
   self.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  self.once('ready-to-show', () => self.showInactive());
+  self.webContents.once('did-finish-load', () => { if (lastConfig) toOverlay(lastConfig); });
+  self.once('ready-to-show', () => { if (!overlayHidden) self.showInactive(); });
   self.on('closed', () => { if (overlay === self) overlay = null; });
   self.loadFile(path.join(__dirname, 'overlay.html'));
 }
 function hideOverlay() {
   const o = overlay;
   overlay = null;
+  overlayHidden = false;
   if (o && !o.isDestroyed()) o.destroy();
+}
+function toggleOverlay() {
+  if (!overlay || overlay.isDestroyed()) return;
+  overlayHidden = !overlayHidden;
+  if (overlayHidden) overlay.hide(); else overlay.showInactive();
+}
+
+// горячие клавиши: действуют и когда игра в фокусе
+function setHotkeys(map) {
+  globalShortcut.unregisterAll();
+  const result = {};
+  for (const [name, accel] of Object.entries(map || {})) {
+    result[name] = false;
+    if (typeof accel !== 'string' || !/^[\w+]{1,40}$/.test(accel) || !['overlay', 'dnd'].includes(name)) continue;
+    try {
+      result[name] = globalShortcut.register(accel, () => {
+        if (name === 'overlay') toggleOverlay();
+        if (win && !win.isDestroyed()) win.webContents.send('hotkey', name);
+      });
+    } catch (e) { console.warn(e.message); }
+  }
+  return result;
+}
+
+// запись трансляции в папку «Видео»
+let recFile = null, recStream = null;
+function recOpen(ext) {
+  recClose();
+  if (!['mp4', 'webm'].includes(ext)) throw new Error('формат');
+  const dir = path.join(app.getPath('videos'), 'GameStream');
+  fs.mkdirSync(dir, { recursive: true });
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+  let file = path.join(dir, `Stream-${stamp}.${ext}`);
+  for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `Stream-${stamp}-${i}.${ext}`);
+  recFile = file;
+  recStream = fs.createWriteStream(file);
+  recStream.on('error', (e) => console.warn(e.message));
+  return file;
+}
+function recClose() {
+  const s = recStream;
+  recStream = null;
+  return new Promise((resolve) => (s ? s.end(resolve) : resolve()));
 }
 
 // слежение за клавишей «нажми и говори»
@@ -161,17 +228,86 @@ app.whenReady().then(() => {
   ipcMain.handle('audio-stop', stopAudio);
   ipcMain.handle('key-watch', (e, code) => watchKey(code));
   ipcMain.handle('key-stop', stopKey);
-  ipcMain.handle('overlay-show', (e) => { if (e.sender === win.webContents) showOverlay(); });
-  ipcMain.handle('overlay-hide', (e) => { if (e.sender === win.webContents) hideOverlay(); });
+  const fromApp = (e) => e.sender === win.webContents;
+  ipcMain.handle('overlay-show', (e) => { if (fromApp(e)) showOverlay(); });
+  ipcMain.handle('overlay-hide', (e) => { if (fromApp(e)) hideOverlay(); });
+  ipcMain.on('overlay-config', (e, c) => {
+    if (!fromApp(e) || !c || typeof c !== 'object') return;
+    const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+    lastConfig = { type: 'config', corner: ['tr', 'tl', 'br', 'bl'].includes(c.corner) ? c.corner : 'tr', scale: num(c.scale, 0.5, 2, 1),
+      opacity: num(c.opacity, 20, 100, 100), life: num(c.life, 0.3, 4, 1), stats: c.stats === true };
+    Object.assign(overlayCfg, { corner: lastConfig.corner, scale: lastConfig.scale });
+    toOverlay(lastConfig);
+    if (overlay && !overlay.isDestroyed() && overlayBase) overlay.setBounds(overlayRect());
+  });
   ipcMain.on('overlay-chat', (e, msg) => {
-    if (e.sender !== win.webContents || !overlay || overlay.isDestroyed() || !msg || typeof msg !== 'object') return;
-    overlay.webContents.send('overlay-chat', {
-      name: String(msg.name ?? '').slice(0, 32),
-      text: String(msg.text ?? '').slice(0, 300),
-      flash: msg.flash === true,
-      ring: msg.ring === true,
-      emoji: (Array.isArray(msg.emoji) ? msg.emoji : []).slice(0, 8).map((x) => String(x).slice(0, 24)),
-    });
+    if (!fromApp(e) || !msg || typeof msg !== 'object') return;
+    toOverlay({ type: 'chat',
+      name: String(msg.name ?? '').slice(0, 32), text: String(msg.text ?? '').slice(0, 300), mention: msg.mention === true, ring: msg.ring === true,
+      fx: (Array.isArray(msg.fx) ? msg.fx : []).filter((x) => ['flash', 'bomb', 'snow', 'confetti'].includes(x)),
+      emoji: (Array.isArray(msg.emoji) ? msg.emoji : []).slice(0, 8).map((x) => String(x).slice(0, 24)) });
+  });
+  ipcMain.on('overlay-stats', (e, m) => { if (fromApp(e) && m) toOverlay({ type: 'stats', text: String(m.text ?? '').slice(0, 120), warn: m.warn === true }); });
+  ipcMain.on('overlay-notice', (e, text) => { if (fromApp(e) && !overlayHidden) toOverlay({ type: 'notice', text: String(text).slice(0, 80) }); });
+  // окно оверлея растягивается на весь монитор только на время эффектов
+  ipcMain.on('overlay-size', (e, full) => {
+    if (e.sender !== overlay?.webContents || !overlayBase) return;
+    overlayFull = full === true;
+    overlay.setBounds(overlayRect());
+  });
+  ipcMain.handle('hotkeys', (e, map) => (fromApp(e) ? setHotkeys(map) : {}));
+  ipcMain.on('notify', (e, n) => {
+    if (!fromApp(e) || !n || !Notification.isSupported()) return;
+    const note = new Notification({ title: String(n.title ?? '').slice(0, 80), body: String(n.body ?? '').slice(0, 200), icon: path.join(__dirname, 'icon.png') });
+    note.on('click', () => { win.show(); win.focus(); });
+    note.show();
+  });
+
+  ipcMain.handle('rec-open', (e, ext) => (fromApp(e) ? recOpen(String(ext)) : null));
+  ipcMain.handle('rec-write', (e, chunk) => new Promise((resolve) => {
+    if (!fromApp(e) || !recStream) return resolve(false);
+    recStream.write(Buffer.from(chunk), () => resolve(true));
+  }));
+  ipcMain.handle('rec-close', async (e) => { if (fromApp(e)) await recClose(); });
+  ipcMain.handle('rec-show', (e) => { if (fromApp(e) && recFile) shell.showItemInFolder(recFile); });
+
+  // автообновление портативной версии
+  const upd = { info: null, file: null, ready: false, busy: false };
+  const portable = () => process.env.PORTABLE_EXECUTABLE_FILE || null;
+  ipcMain.handle('update-check', async (e) => {
+    if (!fromApp(e)) return null;
+    try {
+      upd.info = await updater.checkLatest({ fetchFn: (u, o) => net.fetch(u, o), current: app.getVersion() });
+    } catch (err) { console.debug(err.message); return null; }
+    return upd.info ? { version: upd.info.version, canInstall: !!(upd.info.asset && portable()) } : null;
+  });
+  ipcMain.handle('update-download', async (e) => {
+    if (!fromApp(e) || !upd.info?.asset || !portable() || upd.busy) return upd.ready;
+    if (upd.ready) return true;
+    upd.busy = true;
+    const dest = portable() + '.update';
+    try {
+      await updater.download({ fetchFn: (u, o) => net.fetch(u, o), asset: upd.info.asset, dest,
+        onProgress: (p) => win.isDestroyed() || win.webContents.send('update-progress', p) });
+      upd.file = dest;
+      upd.ready = true;
+    } catch (err) {
+      console.warn('обновление:', err.message);
+      upd.busy = false;
+      throw new Error(err.message);
+    }
+    upd.busy = false;
+    return true;
+  });
+  ipcMain.handle('update-apply', (e) => {
+    if (!fromApp(e) || !upd.ready || !portable()) return false;
+    updater.applyUpdate({ newPath: upd.file, oldPath: portable(), spawnFn: spawn });
+    hideOverlay();
+    stopAudio();
+    stopKey();
+    win.destroy();
+    app.exit(0);
+    return true;
   });
   ipcMain.handle('priority', (e, low) => setLowPriority(!!low));
   // открывается только страница релизов этого проекта
@@ -195,6 +331,7 @@ app.whenReady().then(() => {
   // крестик всегда закрывает программу полностью, даже во время трансляции
   win.on('close', () => {
     hideOverlay();
+    recClose();
     stopAudio();
     stopKey();
     setTimeout(() => app.exit(0), 1500);
@@ -205,4 +342,4 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { stopAudio(); stopKey(); });
+app.on('will-quit', () => { stopAudio(); stopKey(); globalShortcut.unregisterAll(); });
