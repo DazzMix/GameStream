@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>GameStream overlay</title>
+<style>
+:root { --scale: 1; --op: 1; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+body { font: 15px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+#chat { position: fixed; width: 340px; display: flex; flex-direction: column; gap: 6px; zoom: var(--scale); opacity: var(--op); }
+.tr #chat { top: 14px; right: 14px; align-items: flex-end; } .tl #chat { top: 14px; left: 14px; align-items: flex-start; }
+.br #chat { bottom: 14px; right: 14px; align-items: flex-end; } .bl #chat { bottom: 14px; left: 14px; align-items: flex-start; }
+.bubble { max-width: 100%; background: rgba(15, 19, 32, .74); color: #e9ecf8; border: 1px solid rgba(255, 255, 255, .09);
+  border-radius: 14px 14px 4px 14px; padding: 7px 12px; overflow-wrap: anywhere; box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
+  animation: in .22s ease-out; transition: opacity .5s, transform .5s; }
+.tl .bubble, .bl .bubble { border-radius: 14px 14px 14px 4px; }
+.bubble.mention { border-color: #38d6b5; background: rgba(12, 52, 48, .82); }
+.bubble.out { opacity: 0; transform: translateX(24px); }
+.tl .bubble.out, .bl .bubble.out { transform: translateX(-24px); }
+.bubble b { color: #38d6b5; font-weight: 600; margin-right: 6px; }
+.bubble span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.bubble.notice { background: rgba(80, 60, 160, .8); }
+@keyframes in { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+#stats { padding: 4px 11px; border-radius: 999px; background: rgba(15, 19, 32, .66); color: #e9ecf8; font-size: 13px; white-space: nowrap; }
+.tr #stats, .tl #stats { order: -1; } .br #stats, .bl #stats { order: 1000; }
+#stats.warn { color: #ffcf6b; }
+.fx { position: fixed; left: 0; top: 0; line-height: 1; will-change: transform, opacity; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .35)); }
+.screen { position: fixed; inset: 0; opacity: 0; pointer-events: none; }
+#flash { background: #fff; z-index: 10; }
+#boom { background: radial-gradient(circle at 50% 55%, #fff6c8 0%, #ff9a2e 35%, #c21800 80%); z-index: 10; }
+#frost { background: radial-gradient(ellipse at center, rgba(150, 200, 255, 0) 35%, rgba(150, 200, 255, .38) 100%); z-index: 9; }
+#ring { position: fixed; left: 50%; top: 55%; width: 100px; height: 100px; margin: -50px; border: 8px solid #ffd27a; border-radius: 50%; opacity: 0; z-index: 10; }
+#confetti { position: fixed; inset: 0; z-index: 9; pointer-events: none; }
+</style></head>
+<body class="tr">
+<div id="chat"><div id="stats" hidden></div></div>
+<div class="screen" id="frost"></div>
+<div class="screen" id="boom"></div>
+<div id="ring"></div>
+<div class="screen" id="flash"></div>
+<canvas id="confetti"></canvas>
+<script>
+const $ = (id) => document.getElementById(id);
+const chat = $('chat');
+const MAX_BUBBLES = 5, MAX_FX = 40;
+let lifeScale = 1;
+
+function bubble(name, text, cls = '') {
+  const el = document.createElement('div');
+  el.className = 'bubble ' + cls;
+  const b = document.createElement('b');
+  b.textContent = name;
+  const t = document.createElement('span');
+  t.textContent = text;
+  el.append(b, t);
+  chat.append(el);
+  const shown = chat.querySelectorAll('.bubble');
+  if (shown.length > MAX_BUBBLES) shown[0].remove();
+  // чем длиннее сообщение, тем дольше оно висит
+  const life = Math.min(12000, Math.max(5000, 3500 + text.length * 70)) * lifeScale;
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 550); }, life);
+}
+
+// окно оверлея обычно маленькое; на весь монитор его растягивает основное приложение, пока идут эффекты
+let wide = false, busyUntil = 0, shrinkTimer = 0;
+function wantWide(ms) {
+  busyUntil = Math.max(busyUntil, Date.now() + ms);
+  clearTimeout(shrinkTimer);
+  shrinkTimer = setTimeout(() => { if (Date.now() >= busyUntil - 50 && !flying.size) { wide = false; window.overlay.size(false); } else wantWide(0); }, Math.max(100, busyUntil - Date.now() + 200));
+  if (wide) return Promise.resolve();
+  wide = true;
+  window.overlay.size(true);
+  // ждём, пока окно реально вырастет
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, 300);
+    addEventListener('resize', () => { clearTimeout(t); setTimeout(resolve, 30); }, { once: true });
+  });
+}
+
+// смайлик подпрыгивает от низа экрана и отскакивает от пола и стен
+const flying = new Set();
+let last = 0;
+function jump(emoji) {
+  if (flying.size >= MAX_FX) return;
+  const el = document.createElement('div');
+  el.className = 'fx';
+  el.textContent = emoji;
+  const size = 56 + Math.random() * 44;
+  el.style.fontSize = size + 'px';
+  document.body.append(el);
+  const g = innerHeight * 2.2;
+  const peak = innerHeight * (0.35 + Math.random() * 0.4);
+  flying.add({
+    el, size, g,
+    x: size / 2 + Math.random() * Math.max(1, innerWidth - size * 2), y: innerHeight - size,
+    vx: (Math.random() - 0.5) * innerWidth * 0.6, vy: -Math.sqrt(2 * g * peak),
+    r: 0, vr: (Math.random() - 0.5) * 360, age: 0, life: 3200 + Math.random() * 800,
+  });
+  if (!last) { last = performance.now(); requestAnimationFrame(tick); }
+}
+
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  for (const f of flying) {
+    f.age += dt * 1000;
+    f.vy += f.g * dt;
+    f.x += f.vx * dt; f.y += f.vy * dt; f.r += f.vr * dt;
+    const floor = innerHeight - f.size;
+    if (f.y > floor) { f.y = floor; f.vy = -Math.abs(f.vy) * 0.7; f.vx *= 0.9; f.vr *= 0.8; }
+    if (f.x < 0 || f.x > innerWidth - f.size) { f.x = Math.min(Math.max(f.x, 0), innerWidth - f.size); f.vx = -f.vx; }
+    const left = f.life - f.age;
+    f.el.style.opacity = left < 600 ? Math.max(0, left / 600) : 1;
+    f.el.style.transform = `translate3d(${f.x}px, ${f.y}px, 0) rotate(${f.r}deg)`;
+    if (left <= 0) { f.el.remove(); flying.delete(f); }
+  }
+  if (flying.size) requestAnimationFrame(tick); else last = 0;
+}
+
+// ---- особые эффекты ----
+let audio = null;
+const ctx = () => { audio ||= new AudioContext(); audio.resume(); return audio; };
+
+// звон в ушах после вспышки
+function ringing() {
+  try {
+    const a = ctx(), t = a.currentTime, gain = a.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.1, t + 0.05);
+    gain.gain.setValueAtTime(0.1, t + 1);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 4.3);
+    gain.connect(a.destination);
+    for (const f of [3900, 4210, 7600]) { const o = a.createOscillator(); o.frequency.value = f; o.connect(gain); o.start(t); o.stop(t + 4.4); }
+  } catch (e) { console.debug(e.message); }
+}
+// глухой удар и шум
+function boomSound() {
+  try {
+    const a = ctx(), t = a.currentTime;
+    const noise = a.createBuffer(1, a.sampleRate, a.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = a.createBufferSource(), low = a.createBiquadFilter(), g = a.createGain();
+    src.buffer = noise; low.type = 'lowpass'; low.frequency.setValueAtTime(900, t); low.frequency.exponentialRampToValueAtTime(80, t + 0.9);
+    g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1);
+    src.connect(low).connect(g).connect(a.destination); src.start(t);
+    const o = a.createOscillator(), og = a.createGain();
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(35, t + 0.6);
+    og.gain.setValueAtTime(0.5, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    o.connect(og).connect(a.destination); o.start(t); o.stop(t + 0.8);
+  } catch (e) { console.debug(e.message); }
+}
+
+const effects = {
+  // как светошумовая граната: мгновенно белый экран, пауза, долгое затухание
+  flash(ring) {
+    $('flash').animate([{ opacity: 0 }, { opacity: 1, offset: 0.02 }, { opacity: 1, offset: 0.2 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0 }], { duration: 4500 });
+    if (ring) ringing();
+    return 4500;
+  },
+  bomb(ring) {
+    $('boom').animate([{ opacity: 0 }, { opacity: 0.92, offset: 0.06 }, { opacity: 0 }], { duration: 1000, easing: 'ease-out' });
+    $('ring').animate([{ transform: 'scale(.2)', opacity: 1 }, { transform: 'scale(14)', opacity: 0 }], { duration: 900, easing: 'ease-out' });
+    if (ring) boomSound();
+    return 1000;
+  },
+  snow() {
+    $('frost').animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], { duration: 7000 });
+    for (let i = 0; i < 36; i++) {
+      const el = document.createElement('div');
+      el.className = 'fx';
+      el.textContent = '❄️';
+      const size = 22 + Math.random() * 34, x = Math.random() * innerWidth, sway = (Math.random() - 0.5) * 160;
+      el.style.fontSize = size + 'px';
+      document.body.append(el);
+      const a = el.animate([
+        { transform: `translate(${x}px, -80px) rotate(0deg)` },
+        { transform: `translate(${x + sway}px, ${innerHeight + 80}px) rotate(${(Math.random() - 0.5) * 720}deg)` },
+      ], { duration: 4500 + Math.random() * 3000, delay: Math.random() * 2000, fill: 'backwards' });
+      a.onfinish = () => el.remove();
+    }
+    return 7000;
+  },
+  confetti() {
+    const c = $('confetti'), g = c.getContext('2d');
+    c.width = innerWidth; c.height = innerHeight;
+    const colors = ['#ff5470', '#38d6b5', '#8b9cff', '#ffd166', '#ffffff', '#ff9f43'];
+    const parts = [];
+    for (let i = 0; i < 160; i++) {
+      const left = i % 2 === 0;
+      const angle = -(0.9 + Math.random() * 0.5); // вверх и к центру
+      const speed = innerHeight * (0.9 + Math.random() * 0.9);
+      parts.push({ x: left ? 0 : innerWidth, y: innerHeight, vx: Math.cos(angle) * speed * (left ? 1 : -1), vy: Math.sin(angle) * speed,
+        w: 6 + Math.random() * 8, h: 4 + Math.random() * 6, r: Math.random() * 6, vr: (Math.random() - 0.5) * 14, color: colors[i % colors.length] });
+    }
+    const start = performance.now();
+    let prev = start;
+    const frame = (now) => {
+      const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+      const age = now - start;
+      g.clearRect(0, 0, c.width, c.height);
+      g.globalAlpha = age > 3200 ? Math.max(0, 1 - (age - 3200) / 800) : 1;
+      for (const p of parts) {
+        p.vy += innerHeight * 1.4 * dt; p.vx *= 0.995; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+        g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.color; g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); g.restore();
+      }
+      if (age < 4000) requestAnimationFrame(frame); else g.clearRect(0, 0, c.width, c.height);
+    };
+    requestAnimationFrame(frame);
+    return 4000;
+  },
+};
+// один и тот же эффект не чаще, чем раз в несколько секунд после окончания
+const busy = new Map();
+async function runEffect(name, ring, hold = 5000) {
+  const fn = effects[name];
+  if (!fn || busy.has(name)) return;
+  busy.set(name, true);
+  await wantWide(hold);
+  const duration = fn(ring);
+  wantWide(duration + 300);
+  setTimeout(() => busy.delete(name), duration + 2000);
+}
+
+function configure(c) {
+  document.body.className = ['tr', 'tl', 'br', 'bl'].includes(c.corner) ? c.corner : 'tr';
+  const root = document.documentElement.style;
+  root.setProperty('--scale', Math.min(2, Math.max(0.5, Number(c.scale) || 1)));
+  root.setProperty('--op', Math.min(1, Math.max(0.2, (Number(c.opacity) || 100) / 100)));
+  lifeScale = Math.min(4, Math.max(0.3, Number(c.life) || 1));
+  if (!c.stats) $('stats').hidden = true;
+}
+
+window.overlay.on((m) => {
+  if (m.type === 'config') configure(m);
+  else if (m.type === 'stats') {
+    $('stats').hidden = false;
+    $('stats').textContent = m.text;
+    $('stats').classList.toggle('warn', !!m.warn);
+  } else if (m.type === 'notice') bubble('GameStream', m.text, 'notice');
+  else if (m.type === 'chat') {
+    if (m.text) bubble(m.name, m.text, m.mention ? 'mention' : '');
+    for (const name of m.fx || []) runEffect(name, m.ring);
+    if (m.emoji?.length) wantWide(5000 + m.emoji.length * 140).then(() => m.emoji.forEach((e, i) => setTimeout(() => jump(e), i * 140)));
+  }
+});
+</script>
+</body></html>
