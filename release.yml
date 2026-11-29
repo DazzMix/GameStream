@@ -38,4 +38,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/index.html GameStream.html
-          gh release create "v$VERSION" app/dist/GameStream.exe GameStream.html --title "GameStream $VERSION" --generate-notes --target "$GITHUB_SHA"
+          # папка с программой без упаковки: запускается сразу, без распаковки при каждом старте
+          (cd app/dist/win-unpacked && zip -qr -9 ../../../GameStream-win.zip .)
+          gh release create "v$VERSION" GameStream-win.zip app/dist/GameStream.exe GameStream.html --title "GameStream $VERSION" --generate-notes --target "$GITHUB_SHA"

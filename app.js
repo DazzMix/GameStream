@@ -25,11 +25,11 @@ const signal = (id, data) => watchAction.send(data.watch, { target: id });
 // оформление, версия и проверка обновлений при запуске
 decorate();
 for (const el of document.querySelectorAll('.version')) el.textContent = 'Версия ' + APP_VERSION;
-newerRelease(APP_VERSION).then((release) => {
+setTimeout(() => newerRelease(APP_VERSION).then((release) => {
   if (!release) return;
   $('update').hidden = false;
   $('update-text').textContent = `Доступна версия ${release}`;
-});
+}), 1500);
 $('update-button').onclick = () => {
   if (window.desktop) window.desktop.openReleases();
   else window.open(RELEASES_PAGE, '_blank', 'noopener');
@@ -455,12 +455,29 @@ $('set-game').onchange = () => {
   try { localStorage.setItem('gameFirst', $('set-game').checked ? '1' : '0'); } catch (e) { console.debug(e.message); }
   applyPriority();
 };
-// оверлей с чатом поверх игры
-try { $('set-overlay').checked = localStorage.getItem('overlay') !== '0'; } catch (e) { console.debug(e.message); }
-$('set-overlay').onchange = () => {
-  try { localStorage.setItem('overlay', $('set-overlay').checked ? '1' : '0'); } catch (e) { console.debug(e.message); }
-  syncOverlay(!!screen);
-};
+// оверлей с чатом поверх игры, вспышка и звуки чата
+const flags = { overlay: 'set-overlay', flash: 'set-flash', ring: 'set-ring', sndIn: 'set-snd-in', sndOut: 'set-snd-out' };
+function loadFlags() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('chatFx') || '{}');
+    for (const [key, id] of Object.entries(flags)) if (typeof saved[key] === 'boolean') $(id).checked = saved[key];
+    if (Number.isFinite(saved.volume)) $('set-snd-vol').value = Math.min(100, Math.max(0, saved.volume));
+  } catch (e) { console.debug(e.message); }
+}
+function applyFlags() {
+  sounds.options.incoming = $('set-snd-in').checked;
+  sounds.options.outgoing = $('set-snd-out').checked;
+  sounds.options.volume = Number($('set-snd-vol').value) / 100;
+  $('out-snd').textContent = $('set-snd-vol').value + '%';
+  try {
+    localStorage.setItem('chatFx', JSON.stringify({ ...Object.fromEntries(Object.entries(flags).map(([k, id]) => [k, $(id).checked])), volume: Number($('set-snd-vol').value) }));
+  } catch (e) { console.debug(e.message); }
+}
+loadFlags();
+applyFlags();
+for (const id of Object.values(flags)) $(id).onchange = () => { applyFlags(); if (id === 'set-overlay') syncOverlay(!!screen); };
+$('set-snd-vol').oninput = applyFlags;
+$('set-snd-vol').onchange = () => sounds.preview();
 setupEmoji({ button: $('emoji-button'), panel: $('emoji-panel'), input: $('text') });
 const PRESETS = {
   game: { height: 720, fps: 60, mbps: 5, priority: 'smooth', codec: 'auto' },
@@ -482,6 +499,8 @@ function load() {
   read();
 }
 
+// первая проверка кодеков не тормозит запуск: она делается спустя несколько секунд
+let probeTimer = 0, probeFirst = true;
 function read() {
   for (const [key, id] of Object.entries(controls)) {
     const value = $(id).value;
@@ -489,7 +508,9 @@ function read() {
   }
   $('out-mbps').textContent = current.mbps + ' Мбит/с';
   current.preview = $('set-preview').checked;
-  probeEncoders().catch(console.warn);
+  clearTimeout(probeTimer);
+  probeTimer = setTimeout(() => probeEncoders().catch(console.warn), probeFirst ? 3000 : 0);
+  probeFirst = false;
   $('preset').value = Object.keys(PRESETS).find((n) => Object.entries(PRESETS[n]).every(([k, v]) => current[k] === v)) || 'custom';
   try { localStorage.setItem('quality', JSON.stringify(current)); } catch (e) { console.debug(e.message); }
 }
@@ -526,7 +547,7 @@ $('settings-button').onclick = () => { $('settings').hidden = !$('settings').hid
 if (window.desktop) $('audio-note').textContent = '«Авто»: при выборе окна передаётся только звук этой программы, при выборе экрана — всё, кроме Discord и этого приложения.';
 else {
   $('set-game').closest('label').hidden = true;
-  $('overlay-label').hidden = true;
+  for (const el of document.querySelectorAll('[data-desktop]')) el.hidden = true;
   $('set-audio').options[0].textContent = 'Авто (звук окна или вкладки, если браузер позволяет)';
   $('audio-note').textContent = 'Браузер не умеет исключать Discord. Для этого нужно приложение для Windows.';
 }

@@ -12,11 +12,13 @@ body { font: 15px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-ser
 .bubble.out { opacity: 0; transform: translateX(24px); }
 .bubble b { color: #38d6b5; font-weight: 600; margin-right: 6px; }
 .bubble span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+#flash { position: fixed; inset: 0; background: #fff; opacity: 0; z-index: 10; }
 @keyframes in { from { opacity: 0; transform: translateX(28px) scale(.96); } }
 .fx { position: fixed; left: 0; top: 0; line-height: 1; will-change: transform, opacity; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .35)); }
 </style></head>
 <body>
 <div id="chat"></div>
+<div id="flash"></div>
 <script>
 const chat = document.getElementById('chat');
 const MAX_BUBBLES = 5, MAX_FX = 40;
@@ -76,7 +78,40 @@ function tick(now) {
   if (flying.size) requestAnimationFrame(tick); else last = 0;
 }
 
-window.overlay.onChat(({ name, text, emoji }) => {
+// вспышка как от светошумовой гранаты: мгновенно белый экран, пауза, затем долгое затухание и звон в ушах
+let flashing = false, audio = null;
+function flash(ring) {
+  if (flashing) return;
+  flashing = true;
+  const el = document.getElementById('flash');
+  const anim = el.animate([{ opacity: 0 }, { opacity: 1, offset: 0.02 }, { opacity: 1, offset: 0.2 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0 }], { duration: 4500 });
+  // повторная вспышка не раньше чем через пару секунд после конца предыдущей
+  anim.onfinish = () => setTimeout(() => { flashing = false; }, 2000);
+  if (ring) ringing();
+}
+function ringing() {
+  try {
+    audio ||= new AudioContext();
+    audio.resume();
+    const t = audio.currentTime;
+    const gain = audio.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.1, t + 0.05);
+    gain.gain.setValueAtTime(0.1, t + 1);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 4.3);
+    gain.connect(audio.destination);
+    for (const f of [3900, 4210, 7600]) {
+      const o = audio.createOscillator();
+      o.frequency.value = f;
+      o.connect(gain);
+      o.start(t);
+      o.stop(t + 4.4);
+    }
+  } catch (e) { console.debug(e.message); }
+}
+
+window.overlay.onChat(({ name, text, emoji, flash: bang, ring }) => {
+  if (bang) flash(ring);
   if (text) bubble(name, text);
   (emoji || []).forEach((e, i) => setTimeout(() => jump(e), i * 140));
 });

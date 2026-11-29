@@ -31,7 +31,7 @@ function showOverlay() {
   }
   overlay = new BrowserWindow({ ...bounds, transparent: true, frame: false, focusable: false, skipTaskbar: true, hasShadow: false,
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, show: false,
-    webPreferences: { backgroundThrottling: false, preload: path.join(__dirname, 'overlay-preload.js') } });
+    webPreferences: { backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', preload: path.join(__dirname, 'overlay-preload.js') } });
   const self = overlay;
   self.setAlwaysOnTop(true, 'screen-saver');
   self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -168,6 +168,8 @@ app.whenReady().then(() => {
     overlay.webContents.send('overlay-chat', {
       name: String(msg.name ?? '').slice(0, 32),
       text: String(msg.text ?? '').slice(0, 300),
+      flash: msg.flash === true,
+      ring: msg.ring === true,
       emoji: (Array.isArray(msg.emoji) ? msg.emoji : []).slice(0, 8).map((x) => String(x).slice(0, 24)),
     });
   });

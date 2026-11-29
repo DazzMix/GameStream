@@ -13,6 +13,14 @@ export function syncOverlay(streaming) {
   shown = want;
 }
 
+const checked = (id) => document.getElementById(id).checked;
+const isBulb = (e) => e.replace(/\uFE0F/g, '') === '💡';
+
 export function overlayChat(name, text) {
-  if (shown) window.desktop.overlayChat({ name, text, emoji: extractEmoji(text) });
+  if (!shown) return;
+  let emoji = extractEmoji(text);
+  // 💡 в чате — вспышка, как от светошумовой гранаты в CS:GO; сама лампочка при этом не прыгает
+  const flash = checked('set-flash') && emoji.some(isBulb);
+  if (flash) emoji = emoji.filter((e) => !isBulb(e));
+  window.desktop.overlayChat({ name, text, emoji, flash, ring: flash && checked('set-ring') });
 }

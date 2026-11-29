@@ -130,7 +130,12 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
       <label>Буфер при просмотре<select id="set-buffer"><option value="0" selected>Авто</option><option value="100">100 мс</option><option value="250">250 мс</option><option value="500">500 мс</option><option value="1000">1 секунда</option></select></label>
       <label><span><input type="checkbox" id="set-preview"> Показывать мне свою трансляцию (нагружает ПК)</span></label>
       <label><span><input type="checkbox" id="set-game"> Приоритет игре (стрим уступает процессор)</span></label>
-      <label id="overlay-label"><span><input type="checkbox" id="set-overlay" checked> Чат поверх игры во время трансляции (оверлей)</span></label>
+      <label id="overlay-label" data-desktop><span><input type="checkbox" id="set-overlay" checked> Чат поверх игры во время трансляции (оверлей)</span></label>
+      <label data-desktop><span><input type="checkbox" id="set-flash" checked> Вспышка на экране, когда в чат пишут 💡</span></label>
+      <label data-desktop><span><input type="checkbox" id="set-ring" checked> Звон в ушах при вспышке</span></label>
+      <label><span><input type="checkbox" id="set-snd-in" checked> Звук входящих сообщений</span></label>
+      <label><span><input type="checkbox" id="set-snd-out" checked> Звук моих сообщений</span></label>
+      <label>Громкость звуков чата: <b id="out-snd"></b><input type="range" id="set-snd-vol" min="0" max="100" step="5" value="100"></label>
       <p id="audio-note"></p>
     </div>
     <nav>

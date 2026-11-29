@@ -1,6 +1,6 @@
 {
   "name": "game-stream",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "P2P game streaming",
   "author": "user",
   "main": "main.js",
@@ -10,6 +10,7 @@
     "productName": "GameStream",
     "files": ["main.js", "preload.js", "overlay.html", "overlay-preload.js", "index.html", "icon.png"],
     "extraResources": [{ "from": "audiocap.exe", "to": "audiocap.exe" }, { "from": "keywatch.exe", "to": "keywatch.exe" }],
+    "electronLanguages": ["ru", "en-US"],
     "win": { "target": "portable", "signAndEditExecutable": false, "icon": "icon.png" },
     "portable": { "artifactName": "GameStream.exe" }
   }
