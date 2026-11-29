@@ -12,6 +12,9 @@ import { syncOverlay, overlayChat, overlayStats, overlayNotice, pushConfig } fro
 import { setupPrefs, pref, num } from './prefs.js';
 import { addMessage, addSystem, clearChat, setupChat, setReaction, setupMentions, prepareImage, mentions, newId, validId, validImage } from './chat.js';
 import { startRecording, stopRecording, continueRecording, isRecording } from './record.js';
+import { canReconnect, leaveWithTimeout, reconnectDelay } from './reconnect.js';
+import { createOutbox, MAX_CHAT_PACKET } from './outbox.js';
+import { toast } from './toast.js';
 
 const $ = (id) => document.getElementById(id);
 const peers = new Map();
@@ -19,6 +22,10 @@ const myId = 'self';
 let room, chatAction, reactAction, stateAction, watchAction, screen = null;
 const dnd = () => $('set-dnd').checked;
 let roomConfig = null, reconnecting = false, lonelySince = 0;
+let reconnectTimer = null, reconnectAttempt = 0;
+const roomIsActive = (candidate) => candidate && candidate === room && roomConfig && !reconnecting;
+const reportAsync = (operation, message = 'Операция соединения не выполнена') => Promise.resolve(operation)
+  .catch((error) => { console.debug(error?.message || error); if (roomConfig) addChat('Система', `${message}: ${error?.message || error}`); return null; });
 // чьи трансляции смотрели: после обрыва просмотр возобновится сам
 const resume = new Set();
 let pcm = null, starting = false;
@@ -79,12 +86,14 @@ document.addEventListener('visibilitychange', idle);
 // данные ретранслятора хранятся только на этом устройстве
 try { $('relay').value = localStorage.getItem('relay') || ''; } catch (e) { console.debug(e.message); }
 
-// последние данные входа
+// последнее имя входа; общий пароль намеренно не сохраняется в браузерном хранилище
 try {
   const saved = JSON.parse(localStorage.getItem('login') || 'null');
-  if (saved) {
-    $('name').value = saved.name || '';
-    $('password').value = saved.password || '';
+  if (saved) $('name').value = saved.name || '';
+  localStorage.removeItem('loginPassword');
+  if (saved?.password) {
+    saved.password = undefined;
+    localStorage.setItem('login', JSON.stringify({ name: saved.name || '' }));
   }
 } catch (e) { console.debug(e.message); }
 
@@ -93,8 +102,9 @@ $('login').onsubmit = async (e) => {
   e.preventDefault();
   await leaving;
   try {
-    if ($('remember').checked) localStorage.setItem('login', JSON.stringify({ name: $('name').value, password: $('password').value }));
+    if ($('remember').checked) localStorage.setItem('login', JSON.stringify({ name: $('name').value }));
     else localStorage.removeItem('login');
+    localStorage.removeItem('loginPassword');
   } catch (err) { console.debug(err.message); }
   const config = { appId: 'game-stream-7f3c91ab52e4', password: $('password').value, rtcPolyfill: TunedPeerConnection };
   const relayText = $('relay').value.trim();
@@ -113,7 +123,7 @@ $('login').onsubmit = async (e) => {
   connect();
   setupVoice({
     // трансляция и новые участники получают уже новую дорожку
-    replace: (old, fresh) => room.replaceTrack(old, fresh),
+    replace: (old, fresh) => room ? room.replaceTrack(old, fresh) : Promise.reject(new Error('соединение закрыто')),
     report: (text) => addChat('Система', text),
     onChange: render,
   });
@@ -124,28 +134,38 @@ $('login').onsubmit = async (e) => {
 };
 
 function connect() {
-  room = joinRoom(roomConfig, 'main');
-  room.onError(() => addChat('Система', 'Не удалось соединиться с участником. Проверьте интернет и пароль.'));
-  chatAction = room.makeAction('chat');
-  reactAction = room.makeAction('react');
-  stateAction = room.makeAction('state');
-  watchAction = room.makeAction('watch');
+  const activeRoom = joinRoom(roomConfig, 'main');
+  room = activeRoom;
+  reconnectAttempt = 0;
+  activeRoom.onError(() => {
+    if (roomIsActive(activeRoom)) addChat('Система', 'Не удалось соединиться с участником. Проверьте интернет и пароль.');
+  });
+  chatAction = activeRoom.makeAction('chat');
+  reactAction = activeRoom.makeAction('react');
+  stateAction = activeRoom.makeAction('state');
+  watchAction = activeRoom.makeAction('watch');
+  // не принимаем заведомо oversized-пакеты ещё до их сборки в памяти
+  chatAction.onReceive(({ byteLength }) => byteLength <= MAX_CHAT_PACKET);
+  reactAction.onReceive(({ byteLength }) => byteLength <= 1024);
 
-  room.onPeerJoin(({ peerId: id }) => {
+  activeRoom.onPeerJoin(({ peerId: id }) => {
+    if (!roomIsActive(activeRoom)) return;
     getPeer(id);
     sendState(id);
     const { stream } = micState();
-    if (stream) room.addStream(stream, { target: id });
+    if (stream) reportAsync(activeRoom.addStream(stream, { target: id }), 'Не удалось передать микрофон');
     render();
   });
-  room.onPeerLeave(({ peerId: id }) => {
+  activeRoom.onPeerLeave(({ peerId: id }) => {
+    if (!roomIsActive(activeRoom)) return;
     if (peers.get(id)?.watching) resume.add(id);
     removeVoice(id);
     peers.delete(id);
     retuneAll();
     render();
   });
-  room.onPeerStream((stream, { peerId }) => {
+  activeRoom.onPeerStream((stream, { peerId }) => {
+    if (!roomIsActive(activeRoom)) return;
     getPeer(peerId).streams.set(stream.id, stream);
     setTimeout(applyBuffer, 0);
     // при смене окна дорожки меняются внутри того же потока
@@ -154,6 +174,7 @@ function connect() {
     render();
   });
   stateAction.onMessage((s, { peerId }) => {
+    if (!roomIsActive(activeRoom)) return;
     const p = getPeer(peerId);
     const restarted = p.screenId !== s.screenId;
     const wentLive = !p.screenId && !!s.screenId && p.known;
@@ -166,12 +187,14 @@ function connect() {
     render();
   });
   watchAction.onMessage((watch, { peerId }) => {
+    if (!roomIsActive(activeRoom)) return;
     const p = getPeer(peerId);
     p.wanted = !!watch;
     updateScreenFor(p);
     retuneAll();
   });
   chatAction.onMessage((data, { peerId }) => {
+    if (!roomIsActive(activeRoom)) return;
     const msg = parseChat(data);
     if (!msg) return;
     const name = getPeer(peerId).name;
@@ -181,14 +204,17 @@ function connect() {
     if (!dnd()) (mention ? sounds.mention : sounds.received)();
   });
   reactAction.onMessage((r, { peerId }) => {
+    if (!roomIsActive(activeRoom)) return;
     if (r && validId(r.id) && typeof r.emoji === 'string') setReaction(r.id, r.emoji, getPeer(peerId).name, r.on === true);
   });
 }
 
 // заново входим в сеть: после обрыва интернета старые соединения не оживают
 async function reconnect(reason) {
-  if (!roomConfig || reconnecting || !navigator.onLine) return;
+  if (!canReconnect({ configured: !!roomConfig, online: navigator.onLine, busy: reconnecting })) return;
   reconnecting = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
   lonelySince = 0;
   if (reason) addChat('Система', reason);
   for (const [id, p] of peers) {
@@ -198,19 +224,33 @@ async function reconnect(reason) {
   peers.clear();
   render();
   const config = roomConfig;
+  const oldRoom = room;
+  room = null;
   try {
-    await Promise.race([room.leave(), new Promise((r) => setTimeout(r, 3000))]);
+    await leaveWithTimeout(oldRoom);
     // пока отключались, пользователь мог выйти
-    if (roomConfig === config) connect();
+    if (roomConfig === config && navigator.onLine) connect();
   } catch (e) {
     console.warn(e.message);
     addChat('Система', 'Не удалось переподключиться: ' + e.message);
+    if (roomConfig === config && navigator.onLine) {
+      reconnectAttempt++;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => reconnect(), reconnectDelay(reconnectAttempt));
+    }
   }
   reconnecting = false;
   render();
 }
-addEventListener('offline', () => { if (roomConfig) addChat('Система', 'Пропал интернет. Переподключусь, когда он вернётся.'); });
-addEventListener('online', () => setTimeout(() => reconnect('Интернет вернулся, переподключаюсь…'), 1500));
+addEventListener('offline', () => {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (roomConfig) addChat('Система', 'Пропал интернет. Переподключусь, когда он вернётся.');
+});
+addEventListener('online', () => {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => reconnect('Интернет вернулся, переподключаюсь…'), 1500);
+});
 
 // если все участники пропали и не возвращаются, пробуем войти заново
 let hadPeers = false;
@@ -246,7 +286,10 @@ async function logout() {
   $('settings').hidden = $('voice-settings').hidden = $('fx-settings').hidden = true;
   $('app').hidden = true;
   $('login').hidden = false;
-  leaving = Promise.race([old.leave(), new Promise((r) => setTimeout(r, 3000))]).catch(console.warn);
+  reconnecting = false;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  leaving = leaveWithTimeout(old).catch(console.warn);
 }
 $('logout').onclick = logout;
 
@@ -262,12 +305,16 @@ function getPeer(id) {
 
 // экран отправляется только тем, кто нажал «Смотреть»
 function updateScreenFor(p) {
+  const activeRoom = room;
   const live = p.wanted && screen;
+  if (!activeRoom) return;
   if (live && p.sent !== screen) {
     p.sent = screen;
-    Promise.resolve(room.addStream(screen, { target: p.id })).then(() => tune(p.id)).catch(console.warn);
+    reportAsync(activeRoom.addStream(screen, { target: p.id }), 'Не удалось начать передачу экрана').then((result) => {
+      if (result !== null && roomIsActive(activeRoom)) tune(p.id);
+    });
   } else if (!live && p.sent) {
-    room.removeStream(p.sent, { target: p.id });
+    reportAsync(activeRoom.removeStream(p.sent, { target: p.id }), 'Не удалось остановить передачу экрана');
     p.sent = null;
   }
 }
@@ -387,7 +434,8 @@ window.desktop?.onAudioStatus((status) => {
   const text = {
     window: 'Звук: только выбранная программа. Discord не захватывается.',
     screen: 'Звук: все программы, кроме Discord и этого приложения. Чужие трансляции в ваш эфир не попадут.',
-  }[status] || 'Не удалось захватить звук без Discord, трансляция идёт без звука (' + status.replace(/^error /, '') + ').';
+    stopped: 'Захват звука остановлен.',
+  }[status] || (status.startsWith('restarting ') ? 'Захват звука временно прервался, выполняется повторный запуск.' : 'Не удалось захватить звук без Discord, трансляция идёт без звука (' + status.replace(/^error /, '') + ').');
   addChat('Система', text);
 });
 
@@ -461,14 +509,18 @@ async function replaceTracks(next) {
     if (!old && !fresh) continue;
     if (old) { old.onended = null; stream.removeTrack(old); }
     if (fresh) stream.addTrack(fresh);
-    if (old && fresh) await room.replaceTrack(old, fresh);
+    const activeRoom = room;
+    if (!activeRoom) throw new Error('соединение закрыто');
+    if (old && fresh) await activeRoom.replaceTrack(old, fresh).catch((error) => {
+      throw new Error(`не удалось заменить дорожку: ${error.message}`);
+    });
     else resync = true;
     old?.stop();
   }
   const video = stream.getVideoTracks()[0];
   video.contentHint = contentHint();
   video.onended = stopShare;
-  if (resync) for (const p of peers.values()) if (p.sent === stream) await room.addStream(stream, { target: p.id });
+  if (resync && room) for (const p of peers.values()) if (p.sent === stream) await room.addStream(stream, { target: p.id });
   retuneAll();
 }
 
@@ -490,7 +542,7 @@ $('mic').onclick = async () => {
   try {
     const { created } = await toggleMic();
     if (!roomConfig) return resetVoice();
-    if (created) room.addStream(micState().stream);
+    if (created && room) reportAsync(room.addStream(micState().stream), 'Не удалось передать микрофон');
   } catch (e) { return addChat('Система', 'Микрофон недоступен: ' + e.message); }
   sendState();
   render();
@@ -502,6 +554,9 @@ function togglePanel(id) {
 }
 $('voice-button').onclick = () => togglePanel('voice-settings');
 $('fx-button').onclick = () => togglePanel('fx-settings');
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('.user-volume')) document.querySelectorAll('.user-volume-pop').forEach((menu) => { menu.hidden = true; });
+});
 
 // расширенные настройки
 const controls = { height: 'set-height', fps: 'set-fps', mbps: 'set-mbps', total: 'set-total', codec: 'set-codec',
@@ -722,12 +777,33 @@ function parseChat(data) {
   return text || img ? { id: validId(data.id) ? data.id : null, text, img } : null;
 }
 
+let lastChat = 0;
+const chatOutbox = createOutbox();
+
+// локальный показ сообщения не ждёт сеть, но ошибка доставки не теряется
+function sendP2P(action, data, label) {
+  if (!action) return false;
+  const config = roomConfig;
+  try {
+    chatOutbox.send(action, data).catch((error) => {
+      if (roomConfig === config) toast(`Не удалось отправить ${label}: ${error.message}`, 'error');
+    });
+    return true;
+  } catch (error) {
+    toast(`Не удалось отправить ${label}: ${error.message}`, 'error');
+    return false;
+  }
+}
+
 $('send').onsubmit = (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
   if (!text || !chatAction) return;
+  const now = Date.now();
+  if (now - lastChat < 500) return;
   const id = newId();
-  chatAction.send({ id, text });
+  if (!sendP2P(chatAction, { id, text }, 'сообщение')) return;
+  lastChat = now;
   addMessage({ id, name: $('name').value, text, own: true });
   sounds.sent();
   $('text').value = '';
@@ -740,10 +816,10 @@ async function sendImage(file) {
   try {
     const img = await prepareImage(file);
     const id = newId();
-    chatAction.send({ id, text: '', img });
+    if (!sendP2P(chatAction, { id, text: '', img }, 'изображение')) return;
     addMessage({ id, name: $('name').value, text: '', img, own: true });
     sounds.sent();
-  } catch (e) { addChat('Система', 'Не удалось отправить изображение: ' + e.message); }
+  } catch (e) { toast('Не удалось отправить изображение: ' + e.message, 'error'); }
 }
 const imageOf = (list) => [...(list || [])].find((f) => f.type.startsWith('image/'));
 $('attach-button').onclick = () => $('attach-file').click();
@@ -751,15 +827,43 @@ $('attach-file').onchange = () => { const f = $('attach-file').files[0]; $('atta
 $('text').addEventListener('paste', (e) => { const f = imageOf(e.clipboardData?.files); if (f) { e.preventDefault(); sendImage(f); } });
 $('chat').addEventListener('dragover', (e) => e.preventDefault());
 $('chat').addEventListener('drop', (e) => { e.preventDefault(); const f = imageOf(e.dataTransfer?.files); if (f) sendImage(f); });
-setupChat({ myName: () => $('name').value, sendReaction: (r) => reactAction?.send(r) });
+setupChat({ myName: () => $('name').value, sendReaction: (r) => sendP2P(reactAction, r, 'реакцию') });
 setupMentions({ input: $('text'), list: $('mention-list'), names: () => [...peers.values()].map((p) => p.name) });
 
 // системные сообщения
-function addChat(name, text) { addSystem(name, text); }
+function addChat(name, text) {
+  if (name === 'Система') toast(text, /не удалось|ошиб|недоступ|пропал интернет/i.test(text) ? 'error' : '');
+  else addSystem(name, text);
+}
+
+// окно громкости: fixed, позиция считается при открытии и не выходит за границы окна
+function placeVolumeMenu(button, menu) {
+  const gap = 8, edge = 8;
+  const rect = button.getBoundingClientRect();
+  const width = menu.offsetWidth, height = menu.offsetHeight;
+  const left = Math.max(edge, Math.min(rect.left, window.innerWidth - width - edge));
+  const below = rect.bottom + gap;
+  const up = below + height > window.innerHeight - edge && rect.top - gap - height >= edge;
+  const top = up ? rect.top - gap - height : Math.max(edge, Math.min(below, window.innerHeight - height - edge));
+  menu.classList.toggle('up', up);
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+  menu.style.setProperty('--arrow-x', Math.max(14, Math.min(rect.left + rect.width / 2 - left, width - 14)) + 'px');
+}
+window.addEventListener('resize', () => {
+  document.querySelectorAll('.user-volume-pop:not([hidden])').forEach((menu) => placeVolumeMenu(menu.parentElement.querySelector('button'), menu));
+});
 
 const rows = new Map();
 function renderUsers(list) {
   for (const [id, row] of rows) if (!list.some((u) => u.id === id)) { row.item.remove(); rows.delete(id); }
+  document.querySelectorAll('.user-volume-pop').forEach((menu) => {
+    const row = menu.closest('li');
+    const user = list.find((entry) => entry.id === row?.dataset.id);
+    if (!user) return;
+    const audible = user.id !== myId && hasVoice(user.id);
+    if (!audible) menu.hidden = true;
+  });
   for (const user of list) {
     let row = rows.get(user.id);
     if (!row) {
@@ -768,21 +872,60 @@ function renderUsers(list) {
       const volume = document.createElement('input');
       Object.assign(volume, { type: 'range', min: 0, max: 200, step: 5 });
       const percent = document.createElement('small');
-      item.append(label, volume, percent);
-      volume.oninput = () => { setVolume(user.id, Number(volume.value)); percent.textContent = volume.value + '%'; };
+      const volumeBox = document.createElement('div');
+      volumeBox.className = 'user-volume';
+      const volumeButton = document.createElement('button');
+      volumeButton.type = 'button';
+      volumeButton.textContent = '🔊';
+      volumeButton.title = 'Настроить громкость участника';
+      volumeButton.setAttribute('aria-label', 'Настроить громкость участника');
+      const volumeMenu = document.createElement('div');
+      volumeMenu.className = 'user-volume-pop';
+      volumeMenu.hidden = true;
+      const volumeTitle = document.createElement('strong');
+      volumeTitle.textContent = 'Громкость участника';
+      const volumeLabel = document.createElement('label');
+      volumeLabel.append(volumeTitle, volume);
+      const volumeActions = document.createElement('div');
+      volumeActions.className = 'volume-actions';
+      const percentText = document.createElement('span');
+      const muteButton = document.createElement('button');
+      muteButton.type = 'button';
+      muteButton.textContent = 'Без звука';
+      muteButton.onclick = () => { volume.value = Number(volume.value) === 0 ? 100 : 0; volume.oninput(); };
+      volumeActions.append(percentText, muteButton);
+      volumeMenu.append(volumeLabel, volumeActions);
+      volumeBox.append(volumeButton, volumeMenu);
+      item.append(label, volumeBox, percent);
+      volumeMenu.onclick = (event) => event.stopPropagation();
+      volumeButton.onclick = () => {
+        const open = volumeMenu.hidden;
+        document.querySelectorAll('.user-volume-pop').forEach((menu) => { menu.hidden = true; });
+        volumeMenu.hidden = !open;
+        if (open) placeVolumeMenu(volumeButton, volumeMenu);
+      };
+      volume.oninput = () => { setVolume(user.id, Number(volume.value)); percent.textContent = volume.value + '%'; percentText.textContent = volume.value + '%'; muteButton.textContent = Number(volume.value) === 0 ? 'Включить звук' : 'Без звука'; };
       $('users').append(item);
-      row = { item, label, volume, percent };
+      row = { item, label, volume, percent, volumeBox, volumeMenu, volumeButton, percentText, muteButton };
       rows.set(user.id, row);
     }
     row.item.dataset.id = user.id;
     row.item.dataset.initial = [...user.text][0].toUpperCase();
+    // устойчивый цвет аватара: из суммы кодов символов id
+    let hue = 0;
+    for (const char of user.id) hue = (hue * 31 + char.codePointAt(0)) % 360;
+    row.item.style.setProperty('--avatar', `hsl(${hue} 45% 45%)`);
     row.label.textContent = user.text;
     const audible = user.id !== myId && hasVoice(user.id);
-    row.volume.hidden = row.percent.hidden = !audible;
+    row.volumeBox.hidden = !audible;
+    row.volumeButton.disabled = !audible;
+    if (!audible) row.volumeMenu.hidden = true;
     if (audible) {
       row.volume.setAttribute('aria-label', 'Громкость голоса: ' + user.name);
-      row.volume.value = volumeOf(user.name);
+      row.volume.value = Math.max(0, Math.min(200, volumeOf(user.name)));
       row.percent.textContent = row.volume.value + '%';
+      row.percentText.textContent = row.volume.value + '%';
+      row.muteButton.textContent = Number(row.volume.value) === 0 ? 'Включить звук' : 'Без звука';
     }
   }
 }

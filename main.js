@@ -17,6 +17,8 @@ app.commandLine.appendSwitch('disable-features', 'WebRtcWgcRequireBorder');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 
 let win, chosen = null, listed = [], helper = null, overlay = null;
+let helperSpec = null, helperRestart = null;
+const maxHelperRestarts = 2;
 
 // оверлей с чатом поверх игры: прозрачное окно, мышь пропускает, в трансляцию не попадает.
 // Обычно окно маленькое (только угол с сообщениями), на весь монитор оно растягивается лишь на время эффектов
@@ -140,18 +142,27 @@ function watchKey(code) {
 }
 
 function stopAudio() {
+  clearTimeout(helperRestart);
+  helperRestart = null;
+  helperSpec = null;
   const h = helper;
   helper = null;
-  h?.kill();
+  if (h && !h.killed) {
+    try { h.stdin.end(); } catch (e) { console.debug(e.message); }
+    h.kill();
+  }
 }
 
-function startAudio(sourceId) {
+function startAudio(sourceId, restartCount = 0) {
   stopAudio();
-  const [kind, handle] = String(sourceId).split(':');
-  const args = kind === 'window' && /^\d+$/.test(handle) ? ['window', handle, String(process.pid)] : ['screen', String(process.pid)];
+  const match = /^(window|screen):(\d+)(?::\d+)?$/.exec(String(sourceId));
+  if (!match) return false;
+  const [, kind, handle] = match;
+  const args = kind === 'window' ? ['window', handle, String(process.pid)] : ['screen', String(process.pid)];
+  helperSpec = { sourceId, restartCount };
   const status = (s) => !win.isDestroyed() && win.webContents.send('audio-status', s);
   let child;
-  try { child = spawn(helperPath(), args, { windowsHide: true }); } catch (e) { return status('error ' + e.message); }
+  try { child = spawn(helperPath(), args, { windowsHide: true }); } catch (e) { helperSpec = null; status('error ' + e.message); return false; }
   helper = child;
   let rest = Buffer.alloc(0), log = '';
   child.stdout.on('data', (d) => {
@@ -168,11 +179,19 @@ function startAudio(sourceId) {
   });
   child.stdin.on('error', () => {});
   child.on('error', (e) => helper === child && status('error ' + e.message));
-  child.on('close', (code) => {
+  child.on('close', (code, signal) => {
     if (helper !== child) return;
     helper = null;
-    status('error ' + (log.trim() || code));
+    const spec = helperSpec;
+    helperSpec = null;
+    if (code === 0 || signal === 'SIGTERM') { status('stopped'); return; }
+    const detail = log.trim() || `код ${code ?? 'неизвестен'}`;
+    if (spec && spec.restartCount < maxHelperRestarts && win && !win.isDestroyed()) {
+      status(`restarting ${spec.restartCount + 1}`);
+      helperRestart = setTimeout(() => { helperRestart = null; startAudio(spec.sourceId, spec.restartCount + 1); }, 500 * 2 ** spec.restartCount);
+    } else status('error ' + detail);
   });
+  return true;
 }
 
 // второй запуск показывает уже открытое окно
@@ -206,7 +225,9 @@ app.whenReady().then(() => {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  ipcMain.handle('sources', async () => {
+  const fromApp = (e) => e.sender === win.webContents;
+  ipcMain.handle('sources', async (e) => {
+    if (!fromApp(e)) return [];
     const list = () => desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 240, height: 135 } });
     listed = await list();
     // сразу после запуска система иногда отдаёт пустой список
@@ -219,16 +240,18 @@ app.whenReady().then(() => {
     listed = listed.filter((s) => s.id !== mine);
     return listed.map((s) => ({ id: s.id, name: s.name, thumbnail: s.thumbnail.toDataURL() }));
   });
-  ipcMain.handle('choose', (e, id) => { chosen = id; });
-  ipcMain.handle('audio-start', (e, id) => {
-    if (process.platform !== 'win32') return false;
-    startAudio(id);
+  ipcMain.handle('choose', (e, id) => {
+    if (!fromApp(e) || typeof id !== 'string' || !listed.some((source) => source.id === id)) return false;
+    chosen = id;
     return true;
   });
-  ipcMain.handle('audio-stop', stopAudio);
-  ipcMain.handle('key-watch', (e, code) => watchKey(code));
-  ipcMain.handle('key-stop', stopKey);
-  const fromApp = (e) => e.sender === win.webContents;
+  ipcMain.handle('audio-start', (e, id) => {
+    if (!fromApp(e) || process.platform !== 'win32') return false;
+    return startAudio(id);
+  });
+  ipcMain.handle('audio-stop', (e) => { if (fromApp(e)) stopAudio(); });
+  ipcMain.handle('key-watch', (e, code) => (fromApp(e) ? watchKey(code) : false));
+  ipcMain.handle('key-stop', (e) => { if (fromApp(e)) stopKey(); });
   ipcMain.handle('overlay-show', (e) => { if (fromApp(e)) showOverlay(); });
   ipcMain.handle('overlay-hide', (e) => { if (fromApp(e)) hideOverlay(); });
   ipcMain.on('overlay-config', (e, c) => {
@@ -265,8 +288,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle('rec-open', (e, ext) => (fromApp(e) ? recOpen(String(ext)) : null));
   ipcMain.handle('rec-write', (e, chunk) => new Promise((resolve) => {
-    if (!fromApp(e) || !recStream) return resolve(false);
-    recStream.write(Buffer.from(chunk), () => resolve(true));
+    if (!fromApp(e) || !recStream || !chunk || typeof chunk !== 'object' || chunk.byteLength > 16 * 1024 * 1024) return resolve(false);
+    recStream.write(Buffer.from(chunk), (error) => resolve(!error));
   }));
   ipcMain.handle('rec-close', async (e) => { if (fromApp(e)) await recClose(); });
   ipcMain.handle('rec-show', (e) => { if (fromApp(e) && recFile) shell.showItemInFolder(recFile); });
@@ -309,9 +332,9 @@ app.whenReady().then(() => {
     app.exit(0);
     return true;
   });
-  ipcMain.handle('priority', (e, low) => setLowPriority(!!low));
+  ipcMain.handle('priority', (e, low) => { if (fromApp(e)) setLowPriority(low === true); });
   // открывается только страница релизов этого проекта
-  ipcMain.handle('open-releases', () => shell.openExternal('https://github.com/DazzMix/GameStream/releases/latest'));
+  ipcMain.handle('open-releases', (e) => { if (fromApp(e)) return shell.openExternal('https://github.com/DazzMix/GameStream/releases/latest'); });
 
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {

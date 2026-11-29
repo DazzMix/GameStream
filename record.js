@@ -1,5 +1,5 @@
 // Запись собственной трансляции в файл (только в приложении)
-let recorder = null, queue = Promise.resolve(), part = 0;
+let recorder = null, queue = Promise.resolve(), queueError = null, part = 0;
 
 export const isRecording = () => !!recorder;
 
@@ -17,10 +17,14 @@ export async function startRecording(stream) {
   const file = await window.desktop.recOpen(ext);
   const r = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 10e6, audioBitsPerSecond: 192e3 });
   queue = Promise.resolve();
-  // куски пишутся строго по очереди
+  queueError = null;
+  // куски пишутся строго по очереди; первая ошибка сохраняется до stopRecording
   r.ondataavailable = (e) => {
-    if (!e.data.size) return;
-    queue = queue.then(async () => window.desktop.recWrite(await e.data.arrayBuffer())).catch(console.warn);
+    if (!e.data.size || queueError) return;
+    queue = queue.then(async () => {
+      const ok = await window.desktop.recWrite(await e.data.arrayBuffer());
+      if (!ok) throw new Error('не удалось записать фрагмент');
+    }).catch((error) => { queueError ||= error; console.warn(error); });
   };
   r.start(2000);
   recorder = r;
@@ -35,6 +39,9 @@ export async function stopRecording() {
   await new Promise((resolve) => { r.onstop = resolve; if (r.state !== 'inactive') r.stop(); else resolve(); });
   await queue;
   await window.desktop.recClose();
+  const error = queueError;
+  queueError = null;
+  if (error) throw error;
 }
 
 // при смене окна набор дорожек меняется, и запись приходится продолжить новым файлом

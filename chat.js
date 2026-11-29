@@ -1,5 +1,8 @@
 // Лента чата: сообщения, упоминания, реакции, картинки
+import { animate } from 'motion';
+import { nameHue } from './ui.js';
 const $ = (id) => document.getElementById(id);
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
 export const MAX_IMAGE = 3_500_000; // символов в data-URL
 const IMAGE_RE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -34,10 +37,12 @@ export function addSystem(name, text) {
 
 export function addMessage({ id, name, text, img, mention, own }) {
   const line = document.createElement('p');
-  line.className = 'msg';
+  line.className = 'msg' + (own ? ' own' : '');
   if (mention) line.classList.add('mention');
   const b = document.createElement('b');
   b.textContent = name + ': ';
+  // имя автора в его фирменном цвете
+  b.style.color = `hsl(${nameHue(name)} 70% 72%)`;
   line.append(b);
   if (text) line.append(text);
   if (img) {
@@ -91,6 +96,9 @@ document.addEventListener('click', () => document.querySelectorAll('.react-pop')
 export function toggleReaction(id, emoji) {
   const me = hooks.myName();
   const on = !messages.get(id)?.reacts.get(emoji)?.has(me);
+  if (Date.now() - (messages.get(id)?.lastReact || 0) < 500) return;
+  const m = messages.get(id);
+  if (m) m.lastReact = Date.now();
   setReaction(id, emoji, me, on);
   hooks.sendReaction({ id, emoji, on });
 }
@@ -99,6 +107,7 @@ export function setReaction(id, emoji, who, on) {
   const m = messages.get(id);
   if (!m || typeof emoji !== 'string' || [...emoji].length > 8) return;
   let set = m.reacts.get(emoji);
+  if (on && !set && m.reacts.size >= 16) return;
   if (!set) m.reacts.set(emoji, (set = new Set()));
   if (on) set.add(who); else set.delete(who);
   if (!set.size) m.reacts.delete(emoji);
@@ -112,6 +121,8 @@ export function setReaction(id, emoji, who, on) {
     b.onclick = () => toggleReaction(id, e);
     return b;
   }));
+  const mine = [...m.box.children].find((x) => x.classList.contains('mine'));
+  if (mine && !reduced) animate(mine, { scale: [0.5, 1.25, 1] }, { type: 'spring', stiffness: 550, damping: 14 });
 }
 
 // сжимает картинку для отправки; gif остаётся как есть, чтобы не потерять анимацию

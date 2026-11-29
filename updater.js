@@ -40,6 +40,9 @@ async function checkLatest({ fetchFn, current, api = API, trusted = hostOk }) {
 
 // скачивает файл, считает размер и хеш; при любой неточности удаляет результат
 async function download({ fetchFn, asset, dest, onProgress = () => {}, trusted = hostOk }) {
+  if (!asset || typeof asset.url !== 'string' || !Number.isInteger(asset.size) || asset.size <= 0 || asset.size > MAX_SIZE) throw new Error('некорректный файл обновления');
+  let destination = path.resolve(dest);
+  try { fs.rmSync(destination, { force: true }); } catch (e) { throw new Error('не удалось очистить старый файл обновления: ' + e.message); }
   const res = await fetchFn(asset.url);
   if (!res.ok || !res.body) throw new Error('сервер ответил ' + res.status);
   if (res.url && !trusted(new URL(res.url).hostname)) throw new Error('неожиданный адрес загрузки');
@@ -56,16 +59,16 @@ async function download({ fetchFn, asset, dest, onProgress = () => {}, trusted =
     },
   });
   try {
-    await pipeline(Readable.fromWeb(res.body), meter, fs.createWriteStream(dest));
+    await pipeline(Readable.fromWeb(res.body), meter, fs.createWriteStream(destination));
     if (got !== asset.size) throw new Error('файл скачан не полностью');
     if (asset.sha256 && hash.digest('hex') !== asset.sha256) throw new Error('контрольная сумма не совпала');
     const head = Buffer.alloc(2);
-    const fd = fs.openSync(dest, 'r');
+    const fd = fs.openSync(destination, 'r');
     try { fs.readSync(fd, head, 0, 2, 0); } finally { fs.closeSync(fd); }
     if (head.toString('latin1') !== 'MZ') throw new Error('это не программа для Windows');
     onProgress(1);
   } catch (e) {
-    fs.rm(dest, { force: true }, () => {});
+    try { fs.rmSync(destination, { force: true }); } catch (cleanupError) { console.warn('очистка обновления:', cleanupError.message); }
     throw e;
   }
 }

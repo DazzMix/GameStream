@@ -1,18 +1,23 @@
 {
   "name": "p2p",
-  "version": "1.4.0",
-  "description": "",
+  "version": "2.1.0",
+  "description": "GameStream web client and build tools",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build:ui": "node build.js",
+    "check": "node test/check-build.mjs",
+    "test": "node --experimental-vm-modules test/unit.mjs && node test/updater.cjs",
+    "build": "npm run build:ui && npm run check"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@fontsource-variable/onest": "^5.3.1",
     "@fontsource/unbounded": "^5.3.0",
     "esbuild": "^0.28.2",
     "lucide-static": "^1.83.0",
+    "motion": "^14.14.0",
     "trystero": "^0.27.0"
   },
   "devDependencies": {

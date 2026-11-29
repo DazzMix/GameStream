@@ -4,7 +4,9 @@ const API = 'https://api.github.com/repos/DazzMix/GameStream/releases/latest';
 // «адрес:порт|логин|пароль»
 export function parseRelay(text) {
   const [host, username, credential, extra] = String(text).split('|').map((p) => p.trim());
-  if (extra !== undefined || !username || !credential || !/^[\w.-]+:\d{1,5}$/.test(host)) return null;
+  const match = /^(?<hostname>[\w.-]+):(?<port>\d{1,5})$/.exec(host);
+  const port = Number(match?.groups?.port);
+  if (extra !== undefined || !username || !credential || !match || !Number.isInteger(port) || port < 1 || port > 65535) return null;
   return { urls: [`turn:${host}?transport=udp`, `turn:${host}?transport=tcp`], username, credential };
 }
 
