@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>GameStream overlay</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+body { font: 15px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+#chat { position: fixed; top: 14px; right: 14px; width: min(340px, 30vw); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.bubble { max-width: 100%; background: rgba(15, 19, 32, .74); color: #e9ecf8; border: 1px solid rgba(255, 255, 255, .09);
+  border-radius: 14px 14px 4px 14px; padding: 7px 12px; overflow-wrap: anywhere; box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
+  animation: in .22s ease-out; transition: opacity .5s, transform .5s; }
+.bubble.out { opacity: 0; transform: translateX(24px); }
+.bubble b { color: #38d6b5; font-weight: 600; margin-right: 6px; }
+.bubble span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+@keyframes in { from { opacity: 0; transform: translateX(28px) scale(.96); } }
+.fx { position: fixed; left: 0; top: 0; line-height: 1; will-change: transform, opacity; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .35)); }
+</style></head>
+<body>
+<div id="chat"></div>
+<script>
+const chat = document.getElementById('chat');
+const MAX_BUBBLES = 5, MAX_FX = 40;
+
+function bubble(name, text) {
+  const el = document.createElement('div');
+  el.className = 'bubble';
+  const b = document.createElement('b');
+  b.textContent = name;
+  const t = document.createElement('span');
+  t.textContent = text;
+  el.append(b, t);
+  chat.append(el);
+  while (chat.children.length > MAX_BUBBLES) chat.firstElementChild.remove();
+  // чем длиннее сообщение, тем дольше оно висит
+  const life = Math.min(12000, Math.max(5000, 3500 + text.length * 70));
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 550); }, life);
+}
+
+// смайлик подпрыгивает от низа экрана и отскакивает от пола и стен
+const flying = new Set();
+let last = 0;
+function jump(emoji) {
+  if (flying.size >= MAX_FX) return;
+  const el = document.createElement('div');
+  el.className = 'fx';
+  el.textContent = emoji;
+  const size = 56 + Math.random() * 44;
+  el.style.fontSize = size + 'px';
+  document.body.append(el);
+  const g = innerHeight * 2.2;
+  const peak = innerHeight * (0.35 + Math.random() * 0.4);
+  flying.add({
+    el, size, g,
+    x: size / 2 + Math.random() * Math.max(1, innerWidth - size * 2), y: innerHeight - size,
+    vx: (Math.random() - 0.5) * innerWidth * 0.6, vy: -Math.sqrt(2 * g * peak),
+    r: 0, vr: (Math.random() - 0.5) * 360, age: 0, life: 3200 + Math.random() * 800,
+  });
+  if (!last) { last = performance.now(); requestAnimationFrame(tick); }
+}
+
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  for (const f of flying) {
+    f.age += dt * 1000;
+    f.vy += f.g * dt;
+    f.x += f.vx * dt; f.y += f.vy * dt; f.r += f.vr * dt;
+    const floor = innerHeight - f.size;
+    if (f.y > floor) { f.y = floor; f.vy = -Math.abs(f.vy) * 0.7; f.vx *= 0.9; f.vr *= 0.8; }
+    if (f.x < 0 || f.x > innerWidth - f.size) { f.x = Math.min(Math.max(f.x, 0), innerWidth - f.size); f.vx = -f.vx; }
+    const left = f.life - f.age;
+    f.el.style.opacity = left < 600 ? Math.max(0, left / 600) : 1;
+    f.el.style.transform = `translate3d(${f.x}px, ${f.y}px, 0) rotate(${f.r}deg)`;
+    if (left <= 0) { f.el.remove(); flying.delete(f); }
+  }
+  if (flying.size) requestAnimationFrame(tick); else last = 0;
+}
+
+window.overlay.onChat(({ name, text, emoji }) => {
+  if (text) bubble(name, text);
+  (emoji || []).forEach((e, i) => setTimeout(() => jump(e), i * 140));
+});
+</script>
+</body></html>

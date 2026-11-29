@@ -7,6 +7,8 @@ import { describe } from './stats.js';
 import { createPlayer } from './player.js';
 import { setupVoice, setVoice, removeVoice, hasVoice, volumeOf, setVolume, toggleMic, micState, speakers, resetVoice } from './voice.js';
 import * as sounds from './sounds.js';
+import { setupEmoji } from './emoji.js';
+import { syncOverlay, overlayChat } from './overlay.js';
 
 const $ = (id) => document.getElementById(id);
 const peers = new Map();
@@ -124,7 +126,9 @@ function connect() {
     retuneAll();
   });
   chatAction.onMessage((text, { peerId }) => {
-    addChat(getPeer(peerId).name, String(text).slice(0, 2000));
+    const name = getPeer(peerId).name, message = String(text).slice(0, 2000);
+    addChat(name, message);
+    overlayChat(name, message);
     sounds.received();
   });
 }
@@ -366,6 +370,7 @@ $('share').onclick = async () => {
   }
   lockSettings();
   applyPriority();
+  syncOverlay(true);
   sendState();
   render();
 };
@@ -384,7 +389,7 @@ async function switchSource() {
         if (pcm && screen === active) await window.desktop.startAudio(id);
       }
     } else next = await capture();
-    if (next && screen === active) await replaceTracks(next);
+    if (next && screen === active) { await replaceTracks(next); syncOverlay(true); }
     else next?.getTracks().forEach((t) => t.stop());
   } catch (e) {
     if (e.name !== 'NotAllowedError') addChat('Система', 'Не удалось сменить окно: ' + e.message);
@@ -421,6 +426,7 @@ function stopShare() {
   closePcm();
   peers.forEach((p) => { p.wanted = false; updateScreenFor(p); });
   screen = null;
+  syncOverlay(false);
   applyPriority();
   lockSettings();
   sendState();
@@ -449,6 +455,13 @@ $('set-game').onchange = () => {
   try { localStorage.setItem('gameFirst', $('set-game').checked ? '1' : '0'); } catch (e) { console.debug(e.message); }
   applyPriority();
 };
+// оверлей с чатом поверх игры
+try { $('set-overlay').checked = localStorage.getItem('overlay') !== '0'; } catch (e) { console.debug(e.message); }
+$('set-overlay').onchange = () => {
+  try { localStorage.setItem('overlay', $('set-overlay').checked ? '1' : '0'); } catch (e) { console.debug(e.message); }
+  syncOverlay(!!screen);
+};
+setupEmoji({ button: $('emoji-button'), panel: $('emoji-panel'), input: $('text') });
 const PRESETS = {
   game: { height: 720, fps: 60, mbps: 5, priority: 'smooth', codec: 'auto' },
   low: { height: 720, fps: 30, mbps: 3, priority: 'balanced' },
@@ -513,6 +526,7 @@ $('settings-button').onclick = () => { $('settings').hidden = !$('settings').hid
 if (window.desktop) $('audio-note').textContent = '«Авто»: при выборе окна передаётся только звук этой программы, при выборе экрана — всё, кроме Discord и этого приложения.';
 else {
   $('set-game').closest('label').hidden = true;
+  $('overlay-label').hidden = true;
   $('set-audio').options[0].textContent = 'Авто (звук окна или вкладки, если браузер позволяет)';
   $('audio-note').textContent = 'Браузер не умеет исключать Discord. Для этого нужно приложение для Windows.';
 }

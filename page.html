@@ -61,7 +61,17 @@ section, #chat { display: flex; flex-direction: column; min-height: 0; min-width
 #login label { font-size: 14px; display: flex; gap: 8px; align-items: center; }
 nav { display: flex; gap: 8px; padding: 12px 14px; flex-wrap: wrap; background: var(--panel); border-top: 1px solid var(--line); }
 #log { flex: 1; overflow: auto; overflow-wrap: anywhere; }
-#send input { width: 100%; }
+#send { display: flex; gap: 6px; }
+#send input { flex: 1; min-width: 0; }
+#send button { padding: 9px 10px; }
+#emoji-panel { position: absolute; z-index: 3; left: 8px; right: 8px; bottom: 64px; height: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px #0007; }
+#emoji-panel button { padding: 0; border-radius: 8px; border-color: transparent; background: transparent; font: 20px/1 "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; height: 34px; }
+#emoji-panel button:hover, #emoji-panel button.on { background: var(--line); border-color: transparent; }
+#emoji-panel input { width: 100%; flex: none; }
+.emoji-tabs, .emoji-tones { display: flex; flex: none; }
+.emoji-tabs button, .emoji-tones button { flex: 1; min-width: 0; font-size: 17px; }
+.emoji-grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); align-content: start; }
+.emoji-grid p { grid-column: 1 / -1; color: var(--muted); text-align: center; margin: 20px 0; }
 @media (max-width: 800px) {
   main { grid-template-columns: 1fr; height: auto; }
   #chat { height: 50vh; }
@@ -120,6 +130,7 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
       <label>Буфер при просмотре<select id="set-buffer"><option value="0" selected>Авто</option><option value="100">100 мс</option><option value="250">250 мс</option><option value="500">500 мс</option><option value="1000">1 секунда</option></select></label>
       <label><span><input type="checkbox" id="set-preview"> Показывать мне свою трансляцию (нагружает ПК)</span></label>
       <label><span><input type="checkbox" id="set-game"> Приоритет игре (стрим уступает процессор)</span></label>
+      <label id="overlay-label"><span><input type="checkbox" id="set-overlay" checked> Чат поверх игры во время трансляции (оверлей)</span></label>
       <p id="audio-note"></p>
     </div>
     <nav>
@@ -142,7 +153,8 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
   <div id="chat">
     <div class="chat-logo" data-logo></div>
     <div id="log" style="flex:1;overflow:auto;overflow-wrap:anywhere"></div>
-    <form id="send"><input id="text" placeholder="Сообщение" maxlength="2000" autocomplete="off"></form>
+    <div id="emoji-panel" hidden></div>
+    <form id="send"><input id="text" placeholder="Сообщение" maxlength="2000" autocomplete="off"><button type="button" id="emoji-button" data-button="smile" title="Смайлики" aria-label="Смайлики"></button></form>
   </div>
 </main>
 <dialog id="picker">

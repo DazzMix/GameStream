@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, screen: displays } = require('electron');
 const os = require('os');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -14,7 +14,41 @@ app.commandLine.appendSwitch('disable-features', 'WebRtcWgcRequireBorder');
 // пробуем аппаратное кодирование и на видеокартах из чёрного списка Chromium
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 
-let win, chosen = null, listed = [], helper = null;
+let win, chosen = null, listed = [], helper = null, overlay = null;
+
+// оверлей с чатом поверх игры: прозрачное окно на весь монитор, мышь пропускает, в трансляцию не попадает
+function overlayDisplay() {
+  const id = listed.find((s) => s.id === chosen)?.display_id;
+  const all = displays.getAllDisplays();
+  // для экрана — именно он, для окна — монитор, где сейчас курсор (игрок обычно там)
+  return (id && all.find((d) => String(d.id) === id)) || displays.getDisplayNearestPoint(displays.getCursorScreenPoint());
+}
+function showOverlay() {
+  const { bounds } = overlayDisplay();
+  if (overlay && !overlay.isDestroyed()) {
+    overlay.setBounds(bounds);
+    return;
+  }
+  overlay = new BrowserWindow({ ...bounds, transparent: true, frame: false, focusable: false, skipTaskbar: true, hasShadow: false,
+    resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, show: false,
+    webPreferences: { backgroundThrottling: false, preload: path.join(__dirname, 'overlay-preload.js') } });
+  const self = overlay;
+  self.setAlwaysOnTop(true, 'screen-saver');
+  self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  self.setIgnoreMouseEvents(true);
+  // исключает окно из захвата экрана: зрители оверлей не видят
+  self.setContentProtection(true);
+  self.webContents.on('will-navigate', (e) => e.preventDefault());
+  self.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  self.once('ready-to-show', () => self.showInactive());
+  self.on('closed', () => { if (overlay === self) overlay = null; });
+  self.loadFile(path.join(__dirname, 'overlay.html'));
+}
+function hideOverlay() {
+  const o = overlay;
+  overlay = null;
+  if (o && !o.isDestroyed()) o.destroy();
+}
 
 // слежение за клавишей «нажми и говори»
 let keys = null;
@@ -113,6 +147,9 @@ app.whenReady().then(() => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       listed = await list();
     }
+    // окно оверлея в списке не нужно
+    const mine = overlay && !overlay.isDestroyed() ? overlay.getMediaSourceId() : null;
+    listed = listed.filter((s) => s.id !== mine);
     return listed.map((s) => ({ id: s.id, name: s.name, thumbnail: s.thumbnail.toDataURL() }));
   });
   ipcMain.handle('choose', (e, id) => { chosen = id; });
@@ -124,6 +161,16 @@ app.whenReady().then(() => {
   ipcMain.handle('audio-stop', stopAudio);
   ipcMain.handle('key-watch', (e, code) => watchKey(code));
   ipcMain.handle('key-stop', stopKey);
+  ipcMain.handle('overlay-show', (e) => { if (e.sender === win.webContents) showOverlay(); });
+  ipcMain.handle('overlay-hide', (e) => { if (e.sender === win.webContents) hideOverlay(); });
+  ipcMain.on('overlay-chat', (e, msg) => {
+    if (e.sender !== win.webContents || !overlay || overlay.isDestroyed() || !msg || typeof msg !== 'object') return;
+    overlay.webContents.send('overlay-chat', {
+      name: String(msg.name ?? '').slice(0, 32),
+      text: String(msg.text ?? '').slice(0, 300),
+      emoji: (Array.isArray(msg.emoji) ? msg.emoji : []).slice(0, 8).map((x) => String(x).slice(0, 24)),
+    });
+  });
   ipcMain.handle('priority', (e, low) => setLowPriority(!!low));
   // открывается только страница релизов этого проекта
   ipcMain.handle('open-releases', () => shell.openExternal('https://github.com/DazzMix/GameStream/releases/latest'));
@@ -145,6 +192,7 @@ app.whenReady().then(() => {
 
   // крестик всегда закрывает программу полностью, даже во время трансляции
   win.on('close', () => {
+    hideOverlay();
     stopAudio();
     stopKey();
     setTimeout(() => app.exit(0), 1500);

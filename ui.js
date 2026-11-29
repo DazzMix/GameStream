@@ -12,11 +12,12 @@ import pip from 'lucide-static/icons/picture-in-picture-2.svg';
 import full from 'lucide-static/icons/maximize.svg';
 import download from 'lucide-static/icons/download.svg';
 import logout from 'lucide-static/icons/log-out.svg';
+import smile from 'lucide-static/icons/smile.svg';
 import logo from './logo.svg';
 import cyrillic from '@fontsource/unbounded/files/unbounded-cyrillic-600-normal.woff2';
 import latin from '@fontsource/unbounded/files/unbounded-latin-600-normal.woff2';
 
-const icons = { share, stop, mic, micOff, settings, windows, volume, muted, info, pip, full, download, logout };
+const icons = { share, stop, mic, micOff, settings, windows, volume, muted, info, pip, full, download, logout, smile };
 
 // значок и подпись; без подписи кнопка остаётся только со значком
 export function setIcon(button, name, label = '') {
