@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const utilSource = fs.readFileSync(path.join(root, 'src/util.js'), 'utf8');
+const reconnectSource = fs.readFileSync(path.join(root, 'src/reconnect.js'), 'utf8');
+const outboxSource = fs.readFileSync(path.join(root, 'src/outbox.js'), 'utf8');
+const { parseRelay, isNewer } = await import(`data:text/javascript,${encodeURIComponent(utilSource)}`);
+const { canReconnect, reconnectDelay } = await import(`data:text/javascript,${encodeURIComponent(reconnectSource)}`);
+const { createOutbox, payloadBytes } = await import(`data:text/javascript,${encodeURIComponent(outboxSource)}`);
+
+assert.deepEqual(parseRelay('turn.example.com:3478|user|secret'), {
+  urls: ['turn:turn.example.com:3478?transport=udp', 'turn:turn.example.com:3478?transport=tcp'],
+  username: 'user',
+  credential: 'secret',
+});
+assert.equal(parseRelay('turn.example.com|user|secret'), null);
+assert.equal(parseRelay('turn.example.com:3478|user|secret|extra'), null);
+assert.equal(parseRelay('turn.example.com:70000|user|secret'), null);
+
+assert.equal(isNewer('v1.7.1', '1.7.0'), true);
+assert.equal(isNewer('1.7.0', '1.7.0'), false);
+assert.equal(isNewer('1.6.9', '1.7.0'), false);
+assert.equal(isNewer('latest', '1.7.0'), false);
+
+assert.equal(canReconnect({ configured: true, online: true, busy: false }), true);
+assert.equal(canReconnect({ configured: false, online: true, busy: false }), false);
+assert.equal(canReconnect({ configured: true, online: false, busy: false }), false);
+assert.equal(canReconnect({ configured: true, online: true, busy: true }), false);
+assert.equal(reconnectDelay(0), 1000);
+assert.equal(reconnectDelay(4), 16000);
+assert.equal(reconnectDelay(99), 30000);
+
+const packet = { id: 'abc', text: 'привет' };
+assert.equal(payloadBytes(packet), Buffer.byteLength(JSON.stringify(packet)));
+const box = createOutbox(payloadBytes(packet));
+let deliver;
+const delivery = new Promise((resolve) => { deliver = resolve; });
+const sending = box.send({ send: () => delivery }, packet);
+assert.equal(box.pendingBytes, payloadBytes(packet));
+assert.throws(() => box.send({ send: () => delivery }, packet), /очередь отправки переполнена/);
+deliver();
+await sending;
+assert.equal(box.pendingBytes, 0);
+await assert.rejects(box.send({ send: async () => { throw new Error('offline'); } }, packet), /offline/);
+assert.equal(box.pendingBytes, 0);
+assert.throws(() => createOutbox(1).send({ send: async () => {} }, packet), /очередь отправки переполнена/);
+
+console.log('unit: OK');
