@@ -18,7 +18,10 @@ const make = (tag, className, text) => {
   return el;
 };
 
-export function createPlayer({ own, volumeKey, onWatch, onStop }) {
+// качество просмотра: 0 — авто (как настроил стример и подстраивается по сети)
+export const QUALITIES = [[0, 'Авто'], [360, '360p'], [480, '480p'], [720, '720p'], [1080, '1080p'], [1440, '2K (1440p)'], [2160, '4K (2160p)']];
+
+export function createPlayer({ own, volumeKey, onWatch, onStop, quality = () => 0, onQuality, qualitySupported = () => true }) {
   const el = make('div', 'tile player');
   const video = make('video');
   video.autoplay = video.playsInline = video.muted = true; // звук идёт через усилитель ниже
@@ -35,9 +38,11 @@ export function createPlayer({ own, volumeKey, onWatch, onStop }) {
   slider.setAttribute('aria-label', 'Громкость');
   const percent = make('span', 'percent');
   const spacer = make('span', 'spacer');
+  const gear = make('button');
   const info = make('button');
   const pip = make('button');
   const full = make('button');
+  setIcon(gear, 'settings');
   setIcon(info, 'info');
   setIcon(pip, 'pip');
   setIcon(full, 'full');
@@ -46,9 +51,13 @@ export function createPlayer({ own, volumeKey, onWatch, onStop }) {
   for (const b of [mute]) b.setAttribute('aria-label', 'Выключить звук');
   info.setAttribute('aria-label', 'Статистика'); pip.setAttribute('aria-label', 'Окно поверх других'); full.setAttribute('aria-label', 'Во весь экран'); info.title = 'Статистика'; pip.title = 'Окно поверх других'; full.title = 'Во весь экран';
   if (!own) bar.append(mute, slider, percent);
-  bar.append(spacer, info, pip, full);
+  gear.setAttribute('aria-label', 'Качество просмотра'); gear.title = 'Качество просмотра';
+  if (!own) bar.append(spacer, gear, info, pip, full);
+  else bar.append(spacer, info, pip, full);
   if (!own) bar.append(stop);
-  el.append(video, top, stats, watch, bar);
+  const menu = make('div', 'qmenu');
+  menu.hidden = true;
+  el.append(video, top, stats, watch, bar, menu);
 
   const saved = Number(load(volumeKey, 100));
   let volume = Number.isFinite(saved) ? Math.min(200, Math.max(0, saved)) : 100;
@@ -83,6 +92,27 @@ export function createPlayer({ own, volumeKey, onWatch, onStop }) {
   slider.oninput = () => { volume = Number(slider.value); muted = false; save(volumeKey, volume); context?.resume(); applyVolume(); };
   mute.onclick = () => { muted = !muted; context?.resume(); applyVolume(); };
   info.onclick = () => el.classList.toggle('show-stats');
+  const closeMenu = () => {
+    menu.hidden = true;
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', escape, true);
+  };
+  const outside = (e) => { if (!menu.contains(e.target) && !gear.contains(e.target)) closeMenu(); };
+  const escape = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); } };
+  gear.onclick = () => {
+    if (!menu.hidden) return closeMenu();
+    const current = Number(quality()) || 0;
+    menu.replaceChildren(make('h4', '', 'Качество просмотра'), ...QUALITIES.map(([value, name]) => {
+      const item = make('button', value === current ? 'on' : '');
+      item.append(make('span', '', name), make('span', '', value === current ? '✓' : ''));
+      item.onclick = () => { closeMenu(); if (value !== current) onQuality?.(value); };
+      return item;
+    }), make('p', qualitySupported() ? '' : 'warn', qualitySupported() ? 'Не выше, чем разрешил стример в своих настройках.' : 'У стримера старая версия приложения (нужна 2.1.4 или новее): выбор качества на него не действует, оно подстраивается само.'));
+    menu.hidden = false;
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape, true);
+    wake();
+  };
   if (own) el.classList.add('show-stats');
   const toggleFull = () => (document.fullscreenElement === el ? document.exitFullscreen() : el.requestFullscreen?.() ?? video.webkitEnterFullscreen?.());
   full.onclick = toggleFull;
@@ -97,7 +127,7 @@ export function createPlayer({ own, volumeKey, onWatch, onStop }) {
   const wake = () => {
     el.classList.remove('idle');
     clearTimeout(timer);
-    timer = setTimeout(() => el.classList.add('idle'), 2500);
+    timer = setTimeout(() => (menu.hidden ? el.classList.add('idle') : wake()), 2500);
   };
   el.onpointermove = el.onpointerdown = wake;
   el.onfocusin = wake;
@@ -119,6 +149,7 @@ export function createPlayer({ own, volumeKey, onWatch, onStop }) {
     },
     destroy() {
       clearTimeout(timer);
+      closeMenu();
       disconnect();
       if (document.fullscreenElement === el) document.exitFullscreen().catch(console.warn);
       if (document.pictureInPictureElement === video) document.exitPictureInPicture().catch(console.warn);

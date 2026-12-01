@@ -1,6 +1,6 @@
 import { joinRoom } from 'trystero';
 import { current, TunedPeerConnection, probeEncoders } from './media.js';
-import { parseRelay, newerRelease, RELEASES_PAGE } from './util.js';
+import { parseRelay, newerRelease, isNewer, RELEASES_PAGE } from './util.js';
 import { decorate, setIcon, pauseLogos } from './ui.js';
 import { createPcmTrack } from './audio.js';
 import { describe, numbers } from './stats.js';
@@ -15,11 +15,12 @@ import { startRecording, stopRecording, continueRecording, isRecording } from '.
 import { canReconnect, leaveWithTimeout, reconnectDelay } from './reconnect.js';
 import { createOutbox, MAX_CHAT_PACKET } from './outbox.js';
 import { toast } from './toast.js';
+import { ADMIN_PHRASE, openAdmin } from './admin.js';
 
 const $ = (id) => document.getElementById(id);
 const peers = new Map();
 const myId = 'self';
-let room, chatAction, reactAction, stateAction, watchAction, screen = null;
+let room, chatAction, reactAction, stateAction, watchAction, adminAction, qualityAction, screen = null;
 const dnd = () => $('set-dnd').checked;
 let roomConfig = null, reconnecting = false, lonelySince = 0;
 let reconnectTimer = null, reconnectAttempt = 0;
@@ -29,9 +30,19 @@ const reportAsync = (operation, message = 'Операция соединения
 // чьи трансляции смотрели: после обрыва просмотр возобновится сам
 const resume = new Set();
 let pcm = null, starting = false;
-const myState = () => ({ name: $('name').value, screenId: screen?.id || null, micId: micState().stream?.id || null, muted: !micState().on });
+const myState = () => ({ ver: APP_VERSION, name: $('name').value, screenId: screen?.id || null, micId: micState().stream?.id || null, muted: !micState().on });
 const sendState = (target) => stateAction.send(myState(), target ? { target } : undefined);
-const signal = (id, data) => watchAction.send(data.watch, { target: id });
+// качество просмотра хранится на устройстве зрителя; стример подстраивает отдачу под каждого зрителя отдельно
+const QUALITY_VALUES = [0, 360, 480, 720, 1080, 1440, 2160];
+const QUALITY_MBPS = { 360: 1, 480: 1.8, 720: 4.5, 1080: 9, 1440: 18, 2160: 35 };
+const viewQuality = () => { try { const v = Number(localStorage.getItem('viewQuality')); return QUALITY_VALUES.includes(v) ? v : 0; } catch { return 0; } };
+const sendQuality = (id) => qualityAction?.send({ height: viewQuality() }, { target: id });
+function setViewQuality(value) {
+  try { localStorage.setItem('viewQuality', String(value)); } catch (e) { console.debug(e.message); }
+  for (const p of peers.values()) if (p.watching) sendQuality(p.id);
+  render();
+}
+const signal = (id, data) => { watchAction.send(data.watch, { target: id }); if (data.watch) sendQuality(id); };
 
 // оформление, версия и проверка обновлений при запуске
 decorate();
@@ -101,6 +112,12 @@ let leaving = null;
 $('login').onsubmit = async (e) => {
   e.preventDefault();
   await leaving;
+  // служебный вход: имя и пароль DazzAdmin открывают панель администратора
+  if ($('name').value === ADMIN_PHRASE && $('password').value === ADMIN_PHRASE) {
+    $('error').textContent = '';
+    openAdmin({ relayText: $('relay').value.trim() });
+    return;
+  }
   try {
     if ($('remember').checked) localStorage.setItem('login', JSON.stringify({ name: $('name').value }));
     else localStorage.removeItem('login');
@@ -144,9 +161,13 @@ function connect() {
   reactAction = activeRoom.makeAction('react');
   stateAction = activeRoom.makeAction('state');
   watchAction = activeRoom.makeAction('watch');
+  adminAction = activeRoom.makeAction('admin');
+  qualityAction = activeRoom.makeAction('quality');
   // не принимаем заведомо oversized-пакеты ещё до их сборки в памяти
   chatAction.onReceive(({ byteLength }) => byteLength <= MAX_CHAT_PACKET);
   reactAction.onReceive(({ byteLength }) => byteLength <= 1024);
+  adminAction.onReceive(({ byteLength }) => byteLength <= 2048);
+  qualityAction.onReceive(({ byteLength }) => byteLength <= 256);
 
   activeRoom.onPeerJoin(({ peerId: id }) => {
     if (!roomIsActive(activeRoom)) return;
@@ -179,7 +200,7 @@ function connect() {
     const restarted = p.screenId !== s.screenId;
     const wentLive = !p.screenId && !!s.screenId && p.known;
     p.known = true;
-    Object.assign(p, { name: String(s.name).slice(0, 32), screenId: s.screenId, micId: s.micId, muted: !!s.muted });
+    Object.assign(p, { ver: typeof s.ver === 'string' ? s.ver.slice(0, 16) : '', name: String(s.name).slice(0, 32), screenId: s.screenId, micId: s.micId, muted: !!s.muted });
     if (!p.screenId) p.watching = false;
     if (p.screenId && resume.delete(peerId)) { p.watching = true; signal(peerId, { watch: true }); }
     else if (p.watching && restarted) signal(peerId, { watch: true });
@@ -193,6 +214,13 @@ function connect() {
     updateScreenFor(p);
     retuneAll();
   });
+  qualityAction.onMessage((q, { peerId }) => {
+    if (!roomIsActive(activeRoom)) return;
+    const height = Number(q?.height);
+    const p = getPeer(peerId);
+    p.quality = QUALITY_VALUES.includes(height) ? height : 0;
+    if (p.sent) tune(p.id);
+  });
   chatAction.onMessage((data, { peerId }) => {
     if (!roomIsActive(activeRoom)) return;
     const msg = parseChat(data);
@@ -203,10 +231,39 @@ function connect() {
     overlayChat(name, msg.text || '🖼 изображение', { mention, dnd: dnd() });
     if (!dnd()) (mention ? sounds.mention : sounds.received)();
   });
+  adminAction.onMessage((msg, { peerId }) => {
+    if (!roomIsActive(activeRoom) || !msg || typeof msg !== 'object') return;
+    const p = getPeer(peerId);
+    if (msg.t === 'hi') {
+      if (!p.admin) addSystem('Система', 'К комнате подключился администратор');
+      Object.assign(p, { admin: true, name: 'Администратор' });
+      render();
+      return;
+    }
+    if (p.admin) adminCommand(msg);
+  });
   reactAction.onMessage((r, { peerId }) => {
     if (!roomIsActive(activeRoom)) return;
     if (r && validId(r.id) && typeof r.emoji === 'string') setReaction(r.id, r.emoji, getPeer(peerId).name, r.on === true);
   });
+}
+
+// команды администратора принимаются только от участника, назвавшегося администратором
+function adminCommand(msg) {
+  const text = typeof msg.text === 'string' ? msg.text.slice(0, 300) : '';
+  if (msg.cmd === 'say' && text) {
+    addSystem('📢 Администратор', text);
+    toast('Администратор: ' + text);
+  } else if (msg.cmd === 'stop' && screen) {
+    stopShare();
+    toast('Администратор остановил вашу трансляцию', 'error');
+  } else if (msg.cmd === 'mute' && micState().on) {
+    $('mic').onclick();
+    toast('Администратор выключил ваш микрофон', 'error');
+  } else if (msg.cmd === 'kick') {
+    const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 200) : '';
+    logout().then(() => { $('error').textContent = 'Вас отключил администратор' + (reason ? ': ' + reason : '') + '.'; });
+  }
 }
 
 // заново входим в сеть: после обрыва интернета старые соединения не оживают
@@ -256,7 +313,7 @@ addEventListener('online', () => {
 let hadPeers = false;
 setInterval(() => {
   if (!roomConfig) return;
-  if (peers.size) { hadPeers = true; lonelySince = 0; return; }
+  if ([...peers.values()].some((p) => !p.admin)) { hadPeers = true; lonelySince = 0; return; }
   if (!hadPeers) return;
   lonelySince ||= Date.now();
   if (Date.now() - lonelySince > (typeof TEST_LONELY !== 'undefined' ? TEST_LONELY : 45000)) {
@@ -350,8 +407,13 @@ async function apply(id) {
       const height = s.track.getSettings().height;
       e.maxBitrate = Math.round(videoBitrate());
       e.maxFramerate = current.fps;
-      e.scaleResolutionDownBy = current.height && height ? Math.max(1, height / current.height) : 1;
-      params.degradationPreference = { smooth: 'maintain-framerate', sharp: 'maintain-resolution' }[current.priority] || 'balanced';
+      // зритель мог выбрать своё качество, но не выше лимита стримера
+      const wanted = peers.get(id)?.quality || 0;
+      const target = wanted ? (current.height ? Math.min(current.height, wanted) : wanted) : current.height;
+      e.scaleResolutionDownBy = target && height ? Math.max(1, height / target) : 1;
+      if (wanted) e.maxBitrate = Math.min(e.maxBitrate, Math.round(QUALITY_MBPS[wanted] * 1e6));
+      // разрешение держится стабильным, при нехватке канала или процессора падает частота кадров; «плавность» делает наоборот
+      params.degradationPreference = !wanted && current.priority === 'smooth' ? 'maintain-framerate' : 'maintain-resolution';
     } else e.maxBitrate = current.audioKbps * 1000;
     await s.setParameters(params).catch((err) => { console.debug(err.message); done = false; });
   }
@@ -363,11 +425,20 @@ const videoConstraints = () => ({
   frameRate: { ideal: current.fps, max: current.fps },
   ...(current.height ? { height: { max: current.height }, width: { max: Math.round(current.height * 16 / 9) * 2 } } : {}),
 });
-const contentHint = () => current.priority === 'sharp' ? 'detail' : 'motion';
+// параметры захвата: курсор задаётся только при старте (на лету Chromium его не меняет)
+const captureConstraints = () => ({ ...videoConstraints(), ...(current.cursor === 'hide' ? { cursor: 'never' } : {}) });
+const contentHint = () => current.priority === 'smooth' ? 'motion' : 'detail';
 const rawAudio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+
+// Windows 10 рисует жёлтую рамку у захвата окна; в Windows 11 (версия платформы 13+) её можно отключить
+let win10 = false;
+navigator.userAgentData?.getHighEntropyValues(['platformVersion']).then((v) => {
+  win10 = navigator.userAgentData.platform === 'Windows' && parseInt(v.platformVersion, 10) < 13;
+}).catch(console.debug);
 
 // выбор экрана или окна в приложении
 function pickSource() {
+  $('picker-hint').hidden = !win10;
   const dialog = $('picker');
   // система может не ответить на запрос списка: не даём кнопкам зависнуть
   let timer;
@@ -397,7 +468,7 @@ async function capture() {
   const mode = current.audio;
   if (!window.desktop) {
     return navigator.mediaDevices.getDisplayMedia({
-      video: videoConstraints(),
+      video: captureConstraints(),
       audio: mode === 'none' ? false : { ...rawAudio, restrictOwnAudio: true },
       // подсказка браузеру: при выборе окна предлагать звук только этого окна
       windowAudio: mode === 'system' ? 'system' : 'window',
@@ -408,7 +479,7 @@ async function capture() {
   if (!id) return null;
   await window.desktop.choose(id);
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: videoConstraints(),
+    video: captureConstraints(),
     audio: mode === 'system' ? rawAudio : false,
   });
   if (mode === 'auto') {
@@ -463,6 +534,7 @@ $('share').onclick = async () => {
   const video = screen.getVideoTracks()[0];
   video.contentHint = contentHint();
   video.onended = stopShare;
+  if (current.cursor === 'hide' && video.getSettings().cursor !== 'never') addChat('Система', 'Chromium не подтвердил скрытие курсора: в эфире он может быть виден.');
   if (!window.desktop && current.audio !== 'none') {
     const surface = video.getSettings().displaySurface;
     if (!screen.getAudioTracks().length) addChat('Система', 'Трансляция идёт без звука: браузер его не передал.');
@@ -485,7 +557,7 @@ async function switchSource() {
       const id = await pickSource();
       if (id && screen === active) {
         await window.desktop.choose(id);
-        next = await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints(), audio: current.audio === 'system' ? rawAudio : false });
+        next = await navigator.mediaDevices.getDisplayMedia({ video: captureConstraints(), audio: current.audio === 'system' ? rawAudio : false });
         if (pcm && screen === active) await window.desktop.startAudio(id);
       }
     } else next = await capture();
@@ -560,7 +632,7 @@ document.addEventListener('click', (event) => {
 
 // расширенные настройки
 const controls = { height: 'set-height', fps: 'set-fps', mbps: 'set-mbps', total: 'set-total', codec: 'set-codec',
-  priority: 'set-priority', audio: 'set-audio', audioKbps: 'set-audio-kbps', buffer: 'set-buffer' };
+  priority: 'set-priority', audio: 'set-audio', audioKbps: 'set-audio-kbps', buffer: 'set-buffer', cursor: 'set-cursor' };
 // приоритет игры хранится отдельной галочкой
 try { $('set-game').checked = localStorage.getItem('gameFirst') === '1'; } catch (e) { console.debug(e.message); }
 const applyPriority = () => window.desktop?.setLowPriority(!!(screen && $('set-game').checked));
@@ -575,6 +647,7 @@ function applyPrefs(key) {
   sounds.options.volume = num('sndVol') / 100;
   $('out-snd').textContent = pref('sndVol') + '%';
   $('out-opacity').textContent = pref('opacity') + '%';
+  $('out-fx').textContent = pref('fxVol') + '%';
   if (key === 'sndVol') sounds.preview();
   if (key === 'overlay') syncOverlay(!!screen);
   else if (key == null || ['corner', 'size', 'opacity', 'life', 'ostats'].includes(key)) pushConfig();
@@ -673,7 +746,7 @@ let probeTimer = 0, probeFirst = true;
 function read() {
   for (const [key, id] of Object.entries(controls)) {
     const value = $(id).value;
-    current[key] = ['codec', 'priority', 'audio'].includes(key) ? value : Number(value);
+    current[key] = ['codec', 'priority', 'audio', 'cursor'].includes(key) ? value : Number(value);
   }
   $('out-mbps').textContent = current.mbps + ' Мбит/с';
   current.preview = $('set-preview').checked;
@@ -686,7 +759,7 @@ function read() {
 
 // кодек и источник звука меняются только до начала трансляции
 function lockSettings() {
-  $('set-codec').disabled = $('set-audio').disabled = !!screen;
+  $('set-codec').disabled = $('set-audio').disabled = $('set-cursor').disabled = !!screen;
 }
 
 async function changed() {
@@ -828,7 +901,7 @@ $('text').addEventListener('paste', (e) => { const f = imageOf(e.clipboardData?.
 $('chat').addEventListener('dragover', (e) => e.preventDefault());
 $('chat').addEventListener('drop', (e) => { e.preventDefault(); const f = imageOf(e.dataTransfer?.files); if (f) sendImage(f); });
 setupChat({ myName: () => $('name').value, sendReaction: (r) => sendP2P(reactAction, r, 'реакцию') });
-setupMentions({ input: $('text'), list: $('mention-list'), names: () => [...peers.values()].map((p) => p.name) });
+setupMentions({ input: $('text'), list: $('mention-list'), names: () => [...peers.values()].filter((p) => !p.admin).map((p) => p.name) });
 
 // системные сообщения
 function addChat(name, text) {
@@ -960,6 +1033,7 @@ function render() {
   }
   for (const p of peers.values()) {
     // голос — поток микрофона, номер которого участник сообщил сам
+    if (p.admin) { users.push({ id: p.id, name: p.name, text: '🛡 Администратор', admin: true }); continue; }
     setVoice(p.id, p.name, p.micId ? p.streams.get(p.micId) : null);
     users.push({ id: p.id, name: p.name, text: `${p.name} ${p.muted ? '🔇' : '🎤'}${p.screenId ? ' 🔴' : ''}` });
     if (!p.screenId) continue;
@@ -969,11 +1043,12 @@ function render() {
       signal(p.id, { watch: watching });
       render();
     };
-    tile(p.id, { volumeKey: 'volume:' + p.name, onWatch: toggle(true), onStop: toggle(false) })
+    tile(p.id, { volumeKey: 'volume:' + p.name, onWatch: toggle(true), onStop: toggle(false), quality: viewQuality, onQuality: setViewQuality, qualitySupported: () => !!p.ver && !isNewer('2.1.4', p.ver) })
       .update(p.name, p.watching ? p.streams.get(p.screenId) || null : null, p.watching);
   }
   for (const [key, t] of tiles) if (!used.has(key)) { t.destroy(); tiles.delete(key); }
-  if (!screen || !peers.size) $('status').textContent = peers.size ? '' : 'Ждём остальных… (поиск может занять до минуты)';
+  const others = [...peers.values()].filter((p) => !p.admin).length;
+  if (!screen || !others) $('status').textContent = others ? '' : 'Ждём остальных… (поиск может занять до минуты)';
   renderUsers(users);
   $('switch').hidden = !screen;
   $('rec').hidden = !window.desktop || !screen;

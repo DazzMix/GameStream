@@ -35,7 +35,7 @@ export function overlayChat(name, text, { mention = false, dnd = false } = {}) {
       return false;
     });
   }
-  window.desktop.overlayChat({ name, text, emoji, fx, ring: pref('ring') && !dnd, mention });
+  window.desktop.overlayChat({ name, text, emoji, fx, ring: pref('ring') && !dnd, volume: num('fxVol') / 100, mention });
 }
 
 export const overlayStats = (text, warn) => { if (shown && pref('ostats')) window.desktop.overlayStats({ text, warn }); };

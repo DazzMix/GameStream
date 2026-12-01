@@ -267,6 +267,7 @@ app.whenReady().then(() => {
     if (!fromApp(e) || !msg || typeof msg !== 'object') return;
     toOverlay({ type: 'chat',
       name: String(msg.name ?? '').slice(0, 32), text: String(msg.text ?? '').slice(0, 300), mention: msg.mention === true, ring: msg.ring === true,
+      volume: Math.min(1, Math.max(0, Number(msg.volume) || 0)),
       fx: (Array.isArray(msg.fx) ? msg.fx : []).filter((x) => ['flash', 'bomb', 'snow', 'confetti'].includes(x)),
       emoji: (Array.isArray(msg.emoji) ? msg.emoji : []).slice(0, 8).map((x) => String(x).slice(0, 24)) });
   });

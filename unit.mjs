@@ -49,3 +49,34 @@ assert.equal(box.pendingBytes, 0);
 assert.throws(() => createOutbox(1).send({ send: async () => {} }, packet), /очередь отправки переполнена/);
 
 console.log('unit: OK');
+
+// панель администратора: чистые функции банов и времени
+const adminSource = fs.readFileSync(path.join(root, 'src/admin.js'), 'utf8')
+  .split('\n').filter((l) => !/^import /.test(l)).join('\n')
+  .replace(/\n\/\/ ---- состояние ----[\s\S]*$/, '\n');
+const { nameKey, activeBans, findBan, addBan, removeBan, minutesLeft, formatSpan } = await import(`data:text/javascript,${encodeURIComponent(adminSource)}`);
+{
+  const now = 1_000_000;
+  let list = addBan([], 'Вася', 10, now);
+  assert.equal(findBan(list, ' вася ', now + 1000).name, 'Вася');
+  assert.equal(findBan(list, 'Вася', now + 11 * 60000), null);
+  list = addBan(list, 'ВАСЯ', 60, now);
+  assert.equal(list.length, 1);
+  assert.equal(minutesLeft(list[0].until, now), 60);
+  assert.equal(removeBan(list, 'вася').length, 0);
+  assert.equal(activeBans('мусор').length, 0);
+  assert.equal(nameKey(null), '');
+  assert.equal(formatSpan(3_900_000), '1 ч 5 мин');
+}
+
+// SDP: стартовый и минимальный битрейт видео, повторная настройка не дублирует параметры
+{
+  const mediaSource = fs.readFileSync(path.join(root, 'src/media.js'), 'utf8');
+  globalThis.RTCPeerConnection ??= class {};
+  const { tuneSdp } = await import(`data:text/javascript,${encodeURIComponent(mediaSource)}`);
+  const sdp = 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 profile-level-id=42e01f\r\n';
+  const once = tuneSdp(sdp, { mbps: 12, audioKbps: 192 });
+  assert.match(once, /x-google-start-bitrate=6000;x-google-min-bitrate=2400/);
+  assert.equal(tuneSdp(once, { mbps: 12, audioKbps: 192 }), once);
+  assert.match(tuneSdp(sdp, { mbps: 50, audioKbps: 192 }), /x-google-min-bitrate=3000/);
+}

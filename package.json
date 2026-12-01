@@ -1,6 +1,6 @@
 {
   "name": "game-stream",
-  "version": "2.1.0",
+  "version": "2.1.4",
   "description": "P2P game streaming",
   "author": "user",
   "main": "main.js",

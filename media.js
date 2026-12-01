@@ -1,7 +1,7 @@
 // Настройки WebRTC: порядок кодеков, быстрый разгон битрейта, стереозвук
 export const settings = () => JSON.parse(JSON.stringify(current));
 export const current = { height: 1080, fps: 60, mbps: 12, total: 0, codec: 'auto', priority: 'balanced',
-  audio: 'auto', audioKbps: 192, buffer: 0 };
+  audio: 'auto', audioKbps: 192, buffer: 0, cursor: 'show' };
 
 const MIME = { h264: 'video/H264', vp9: 'video/VP9', vp8: 'video/VP8', av1: 'video/AV1' };
 
@@ -41,18 +41,20 @@ export function codecOrder(codecs, choice, hardware = efficient) {
 
 export function tuneSdp(sdp, { mbps, audioKbps }) {
   const start = Math.round(Math.min(mbps * 600, 6000));
+  // нижняя граница не даёт оценке канала свалиться до ~1 Мбит/с из-за единичных потерь
+  const floor = Math.round(Math.min(mbps * 200, 3000));
   return sdp.split(/(?=^m=)/m).map((section) => {
     const kind = section.startsWith('m=video') ? 'video' : section.startsWith('m=audio') ? 'audio' : null;
     if (!kind) return section;
     const names = kind === 'video' ? /^(H264|VP8|VP9|AV1|H265)$/i : /^opus$/i;
-    const extra = kind === 'video' ? `x-google-start-bitrate=${start}`
+    const extra = kind === 'video' ? `x-google-start-bitrate=${start};x-google-min-bitrate=${floor}`
       : `stereo=1;sprop-stereo=1;maxaveragebitrate=${audioKbps * 1000}`;
     for (const [, pt, name] of section.matchAll(/^a=rtpmap:(\d+) ([\w-]+)\//gm)) {
       if (!names.test(name)) continue;
       const fmtp = new RegExp(`^a=fmtp:${pt} ([^\\r\\n]*)`, 'm');
       if (fmtp.test(section)) {
         section = section.replace(fmtp, (line, params) => {
-          const keep = params.split(';').filter((p) => !/^\s*(x-google-start-bitrate|stereo|sprop-stereo|maxaveragebitrate)=/.test(p));
+          const keep = params.split(';').filter((p) => !/^\s*(x-google-start-bitrate|x-google-min-bitrate|stereo|sprop-stereo|maxaveragebitrate)=/.test(p));
           return `a=fmtp:${pt} ${[...keep, extra].join(';')}`;
         });
       } else {

@@ -121,19 +121,21 @@ let audio = null;
 const ctx = () => { audio ||= new AudioContext(); audio.resume(); return audio; };
 
 // звон в ушах после вспышки
-function ringing() {
+function ringing(vol = 1) {
+  if (vol <= 0) return;
   try {
     const a = ctx(), t = a.currentTime, gain = a.createGain();
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.1, t + 0.05);
-    gain.gain.setValueAtTime(0.1, t + 1);
+    gain.gain.linearRampToValueAtTime(0.1 * vol, t + 0.05);
+    gain.gain.setValueAtTime(0.1 * vol, t + 1);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 4.3);
     gain.connect(a.destination);
     for (const f of [3900, 4210, 7600]) { const o = a.createOscillator(); o.frequency.value = f; o.connect(gain); o.start(t); o.stop(t + 4.4); }
   } catch (e) { console.debug(e.message); }
 }
 // глухой удар и шум
-function boomSound() {
+function boomSound(vol = 1) {
+  if (vol <= 0) return;
   try {
     const a = ctx(), t = a.currentTime;
     const noise = a.createBuffer(1, a.sampleRate, a.sampleRate);
@@ -141,26 +143,26 @@ function boomSound() {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const src = a.createBufferSource(), low = a.createBiquadFilter(), g = a.createGain();
     src.buffer = noise; low.type = 'lowpass'; low.frequency.setValueAtTime(900, t); low.frequency.exponentialRampToValueAtTime(80, t + 0.9);
-    g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1);
+    g.gain.setValueAtTime(0.5 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1);
     src.connect(low).connect(g).connect(a.destination); src.start(t);
     const o = a.createOscillator(), og = a.createGain();
     o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(35, t + 0.6);
-    og.gain.setValueAtTime(0.5, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    og.gain.setValueAtTime(0.5 * vol, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
     o.connect(og).connect(a.destination); o.start(t); o.stop(t + 0.8);
   } catch (e) { console.debug(e.message); }
 }
 
 const effects = {
   // как светошумовая граната: мгновенно белый экран, пауза, долгое затухание
-  flash(ring) {
+  flash(ring, vol) {
     $('flash').animate([{ opacity: 0 }, { opacity: 1, offset: 0.02 }, { opacity: 1, offset: 0.2 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0 }], { duration: 4500 });
-    if (ring) ringing();
+    if (ring) ringing(vol);
     return 4500;
   },
-  bomb(ring) {
+  bomb(ring, vol) {
     $('boom').animate([{ opacity: 0 }, { opacity: 0.92, offset: 0.06 }, { opacity: 0 }], { duration: 1000, easing: 'ease-out' });
     $('ring').animate([{ transform: 'scale(.2)', opacity: 1 }, { transform: 'scale(14)', opacity: 0 }], { duration: 900, easing: 'ease-out' });
-    if (ring) boomSound();
+    if (ring) boomSound(vol);
     return 1000;
   },
   snow() {
@@ -211,12 +213,12 @@ const effects = {
 };
 // один и тот же эффект не чаще, чем раз в несколько секунд после окончания
 const busy = new Map();
-async function runEffect(name, ring, hold = 5000) {
+async function runEffect(name, ring, vol, hold = 5000) {
   const fn = effects[name];
   if (!fn || busy.has(name)) return;
   busy.set(name, true);
   await wantWide(hold);
-  const duration = fn(ring);
+  const duration = fn(ring, vol);
   wantWide(duration + 300);
   setTimeout(() => busy.delete(name), duration + 2000);
 }
@@ -239,7 +241,7 @@ window.overlay.on((m) => {
   } else if (m.type === 'notice') bubble('GameStream', m.text, 'notice');
   else if (m.type === 'chat') {
     if (m.text) bubble(m.name, m.text, m.mention ? 'mention' : '');
-    for (const name of m.fx || []) runEffect(name, m.ring);
+    for (const name of m.fx || []) runEffect(name, m.ring, Number.isFinite(m.volume) ? m.volume : 1);
     if (m.emoji?.length) wantWide(5000 + m.emoji.length * 140).then(() => m.emoji.forEach((e, i) => setTimeout(() => jump(e), i * 140)));
   }
 });

@@ -69,6 +69,13 @@ section { min-height: 0; min-width: 0; }
 .player .top { top: 0; background: linear-gradient(#000c, #0000); pointer-events: none; }
 .player .bar { bottom: 0; background: linear-gradient(#0000, #000d); }
 .player .bar button { background: #0008; padding: 6px 10px; }
+.player .qmenu { position: absolute; z-index: 3; right: 10px; bottom: 54px; min-width: 190px; max-height: calc(100% - 70px); overflow: auto; padding: 6px; background: #171c2ef2; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px #0009; animation: pop .14s ease-out; }
+.player .qmenu h4 { margin: 4px 10px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.player .qmenu button { display: flex; width: 100%; justify-content: space-between; gap: 14px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; }
+.player .qmenu button:hover { background: var(--line); }
+.player .qmenu button.on { color: var(--mint); font-weight: 600; }
+.player .qmenu p.warn { color: #ffb86b; }
+.player .qmenu p { margin: 4px 10px 2px; font-size: 11px; line-height: 1.3; color: var(--muted); }
 .player .bar .stop { background: var(--live); border-color: var(--live); color: var(--ink); font-weight: 600; }
 .player .spacer { flex: 1; }
 .player .volume { width: 130px; min-width: 60px; padding: 0; accent-color: var(--mint); }
@@ -162,6 +169,46 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
 #toasts { position: fixed; z-index: 9; left: 50%; top: 10px; transform: translateX(-50%); display: grid; gap: 8px; justify-items: center; pointer-events: none; }
 .toast { pointer-events: auto; cursor: pointer; max-width: min(480px, 92vw); background: var(--peri); color: var(--ink); padding: 8px 14px; border-radius: 14px; font-weight: 600; box-shadow: 0 8px 28px #0007; overflow-wrap: anywhere; }
 .toast.error { background: var(--live); }
+/* панель администратора */
+#admin { height: 100dvh; display: flex; flex-direction: column; min-height: 0; }
+.adm-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.adm-top .brand [data-logo] { width: 30px; }
+.adm-badge { margin-left: 6px; padding: 2px 8px; border-radius: 6px; background: var(--peri); color: var(--ink); font: 600 11px Onest, sans-serif; }
+#adm-add { display: flex; gap: 8px; flex: 1 1 320px; max-width: 520px; }
+#adm-add input { flex: 1; min-width: 0; }
+#adm-summary { color: var(--muted); font-size: 13px; margin-left: auto; }
+#adm-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
+#adm-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); gap: 14px; align-items: start; }
+.adm-room, #adm-bans { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.adm-room.locked { border-color: var(--live); }
+.adm-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.adm-head h3 { margin-bottom: 2px; }
+.adm-head small, .adm-who small, .adm-ban small { color: var(--muted); font-size: 12px; }
+.adm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.adm-actions button, .adm-ban button { padding: 5px 10px; font-size: 12px; }
+.adm-actions button.danger { background: transparent; color: var(--live); border-color: var(--live); }
+.adm-actions button.danger:hover { background: var(--live); color: var(--ink); }
+.adm-users { display: grid; gap: 6px; }
+.adm-user { display: grid; grid-template-columns: minmax(120px, 1fr) auto; gap: 6px 12px; align-items: center; padding: 8px 10px; background: #ffffff04; border: 1px solid #ffffff0b; border-radius: 10px; }
+.adm-who { display: grid; min-width: 0; }
+.adm-who strong { overflow-wrap: anywhere; }
+.adm-flags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.adm-user .adm-actions { grid-column: 1 / -1; }
+.adm-tag { padding: 1px 8px; border-radius: 10px; background: var(--raised); font-size: 12px; color: var(--muted); }
+.adm-tag.live { background: var(--live); color: var(--ink); font-weight: 600; }
+.adm-empty { margin: 0; color: var(--muted); }
+.adm-log summary { cursor: pointer; color: var(--muted); }
+.adm-chat { max-height: 200px; overflow: auto; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.adm-chat time, .adm-chat .sys { color: var(--muted); }
+.adm-ban { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.adm-ban small { flex: 1; }
+#adm-dialog { width: min(440px, 92vw); }
+#adm-form { display: grid; gap: 10px; }
+#adm-form textarea { width: 100%; resize: vertical; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised); color: var(--text); font: inherit; }
+#adm-form .adm-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+#adm-minutes-label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+#adm-hint:empty { display: none; }
+#adm-ok.danger { background: var(--live); border-color: var(--live); color: var(--ink); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -194,9 +241,10 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
       <label>Битрейт на зрителя: <b id="out-mbps"></b><input type="range" id="set-mbps" min="1" max="50" step="1" value="12"></label>
       <label>Общий лимит отдачи<select id="set-total"><option value="0" selected>Без лимита</option><option value="5">5 Мбит/с</option><option value="10">10 Мбит/с</option><option value="20">20 Мбит/с</option><option value="30">30 Мбит/с</option><option value="50">50 Мбит/с</option><option value="100">100 Мбит/с</option></select></label>
       <label>Кодек<select id="set-codec"><option value="auto" selected>Авто (видеокарта, если может)</option><option value="h264">H264</option><option value="vp9">VP9</option><option value="av1">AV1</option><option value="vp8">VP8</option></select></label>
-      <label>При слабой сети<select id="set-priority"><option value="balanced" selected>Баланс</option><option value="smooth">Сохранять плавность</option><option value="sharp">Сохранять чёткость</option></select></label>
+      <label>При слабой сети<select id="set-priority"><option value="balanced" selected>Баланс (стабильное разрешение)</option><option value="smooth">Сохранять плавность</option><option value="sharp">Сохранять чёткость</option></select></label>
       <label>Звук трансляции<select id="set-audio"><option value="auto" selected>Авто (без Discord)</option><option value="system">Весь системный звук</option><option value="none">Без звука</option></select></label>
       <label>Качество звука<select id="set-audio-kbps"><option value="96">96 кбит/с</option><option value="128">128 кбит/с</option><option value="192" selected>192 кбит/с</option><option value="256">256 кбит/с</option><option value="320">320 кбит/с</option></select></label>
+      <label>Курсор мыши в эфире<select id="set-cursor"><option value="show" selected>Показывать</option><option value="hide">Скрывать</option></select></label>
       <label>Буфер при просмотре<select id="set-buffer"><option value="0" selected>Авто</option><option value="100">100 мс</option><option value="250">250 мс</option><option value="500">500 мс</option><option value="1000">1 секунда</option></select></label>
       <label><span><input type="checkbox" id="set-preview"> Показывать мне свою трансляцию (нагружает ПК)</span></label>
       <label><span><input type="checkbox" id="set-game"> Приоритет игре (стрим уступает процессор)</span></label>
@@ -215,6 +263,7 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
       <p class="group">Эффекты, звуки, уведомления</p>
       <label data-desktop><span><input type="checkbox" data-pref="effects" checked> Эффекты по смайликам: 💡 вспышка, 💣 взрыв, ❄️ снег, 🎉 конфетти</span></label>
       <label data-desktop><span><input type="checkbox" data-pref="ring" checked> Звуки эффектов (звон после вспышки, взрыв)</span></label>
+      <label data-desktop>Громкость эффектов (вспышка, взрыв): <b id="out-fx"></b><input type="range" data-pref="fxVol" min="0" max="100" step="5" value="100"></label>
       <label><span><input type="checkbox" id="set-dnd"> Не беспокоить: без эффектов, звуков и уведомлений</span></label>
       <label><span><input type="checkbox" data-pref="sndIn" checked> Звук входящих сообщений</span></label>
       <label><span><input type="checkbox" data-pref="sndOut" checked> Звук моих сообщений</span></label>
@@ -250,9 +299,29 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
     <form id="send"><input id="text" placeholder="Сообщение" maxlength="2000" autocomplete="off"><button type="button" id="attach-button" data-button="attach" title="Прикрепить картинку или gif (можно вставить из буфера Ctrl+V)" aria-label="Прикрепить картинку"></button><button type="button" id="emoji-button" data-button="smile" title="Смайлики" aria-label="Смайлики"></button><input type="file" id="attach-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden></form>
   </div>
 </main>
+<div id="admin" hidden>
+  <div class="adm-top">
+    <div class="brand"><div data-logo></div>GameStream<span class="adm-badge">АДМИН</span></div>
+    <form id="adm-add"><input id="adm-pass" type="password" placeholder="Пароль комнаты" autocomplete="off" aria-label="Пароль комнаты"><button class="primary">Подключить комнату</button></form>
+    <span id="adm-summary"></span>
+    <button type="button" id="adm-exit">Выйти</button>
+  </div>
+  <div id="adm-body">
+    <div id="adm-rooms"></div>
+    <div id="adm-bans" hidden><h3>Блокировки</h3><div id="adm-bans-list"></div></div>
+  </div>
+</div>
+<dialog id="adm-dialog">
+  <form method="dialog" id="adm-form">
+    <h3 id="adm-title"></h3><p id="adm-hint" class="version"></p>
+    <textarea id="adm-text" rows="3" maxlength="300"></textarea>
+    <label id="adm-minutes-label">Срок<select id="adm-minutes"></select></label>
+    <div class="adm-buttons"><button value="cancel" formnovalidate>Отмена</button><button value="ok" id="adm-ok" class="primary">Подтвердить</button></div>
+  </form>
+</dialog>
 <dialog id="viewer"><form method="dialog"><img id="viewer-img" alt=""><button>Закрыть</button></form></dialog>
 <dialog id="picker">
-  <form method="dialog"><h3>Что транслировать?</h3><div id="sources"></div><button value="">Отмена</button></form>
+  <form method="dialog"><h3>Что транслировать?</h3><p id="picker-hint" class="version" hidden>На Windows 10 система рисует жёлтую рамку вокруг транслируемого окна, убрать её нельзя. Чтобы рамки не было, транслируйте экран целиком (на Windows 11 рамки нет).</p><div id="sources"></div><button value="">Отмена</button></form>
 </dialog>
 <script>/*JS*/</script>
 </body>
