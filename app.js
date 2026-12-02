@@ -72,10 +72,15 @@ async function applyUpdate() {
   await window.desktop.updateApply();
 }
 window.desktop?.onUpdateProgress((p) => { if (pendingUpdate) $('update-text').textContent = `Скачиваю версию ${pendingUpdate.version}… ${Math.round(p * 100)}%`; });
-async function checkUpdates() {
+async function checkUpdates(manual = false) {
   if (window.desktop) {
-    const u = await window.desktop.updateCheck();
-    if (!u || pendingUpdate) return;
+    const u = await window.desktop.updateCheck(manual);
+    if (manual) {
+      $('update-status').textContent = u?.error ? 'Не удалось проверить: ' + u.error
+        : u?.none ? `Установлена последняя версия (${APP_VERSION})${u.latest ? ', на GitHub: ' + u.latest : ''}.`
+        : u ? `Найдена версия ${u.version}.` : '';
+    }
+    if (!u || u.error || u.none || pendingUpdate) return;
     pendingUpdate = u;
     if (!u.canInstall) banner(`Доступна версия ${u.version}`, 'Скачать', () => window.desktop.openReleases());
     else if (pref('autoupdate')) downloadUpdate();
@@ -86,6 +91,12 @@ async function checkUpdates() {
   if (release) banner(`Доступна версия ${release}`, 'Скачать', () => window.open(RELEASES_PAGE, '_blank', 'noopener'));
 }
 $('update-button').onclick = () => updateAction?.();
+$('check-updates').onclick = async () => {
+  $('check-updates').disabled = true;
+  $('update-status').textContent = 'Проверяю…';
+  try { await checkUpdates(true); } catch (e) { $('update-status').textContent = 'Не удалось проверить: ' + e.message; }
+  $('check-updates').disabled = false;
+};
 setTimeout(() => checkUpdates().catch(console.debug), 2500);
 setInterval(() => { if (!pendingUpdate) checkUpdates().catch(console.debug); }, 6 * 3600 * 1000);
 

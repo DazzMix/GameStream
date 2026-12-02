@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('desktop', {
   recWrite: (chunk) => ipcRenderer.invoke('rec-write', chunk),
   recClose: () => ipcRenderer.invoke('rec-close'),
   recShow: () => ipcRenderer.invoke('rec-show'),
-  updateCheck: () => ipcRenderer.invoke('update-check'),
+  updateCheck: (manual) => ipcRenderer.invoke('update-check', manual === true),
   updateDownload: () => ipcRenderer.invoke('update-download'),
   updateApply: () => ipcRenderer.invoke('update-apply'),
   onUpdateProgress: (fn) => ipcRenderer.on('update-progress', (e, p) => fn(p)),

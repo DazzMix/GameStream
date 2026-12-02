@@ -11,7 +11,7 @@ const rootPackage = readJson('package.json');
 const rootLock = readJson('package-lock.json');
 
 assert.equal(rootPackage.version, app.version, 'root and app versions differ');
-assert.equal(app.version, '2.1.4', 'unexpected release version');
+assert.equal(app.version, '2.1.6', 'unexpected release version');
 assert.equal(rootLock.version, rootPackage.version, 'root package-lock version differs');
 assert.equal(rootLock.packages[''].version, rootPackage.version, 'root lock root package version differs');
 assert.equal(appLock.version, app.version, 'app package-lock version differs');

@@ -298,12 +298,15 @@ app.whenReady().then(() => {
   // автообновление портативной версии
   const upd = { info: null, file: null, ready: false, busy: false };
   const portable = () => process.env.PORTABLE_EXECUTABLE_FILE || null;
-  ipcMain.handle('update-check', async (e) => {
+  // manual: проверка по кнопке сообщает и «нет обновлений», и причину ошибки; фоновая молчит
+  ipcMain.handle('update-check', async (e, manual) => {
     if (!fromApp(e)) return null;
+    const report = {};
     try {
-      upd.info = await updater.checkLatest({ fetchFn: (u, o) => net.fetch(u, o), current: app.getVersion() });
-    } catch (err) { console.debug(err.message); return null; }
-    return upd.info ? { version: upd.info.version, canInstall: !!(upd.info.asset && portable()) } : null;
+      upd.info = await updater.checkLatest({ fetchFn: (u, o) => net.fetch(u, o), current: app.getVersion(), report });
+    } catch (err) { console.debug(err.message); return manual === true ? { error: String(err.message).slice(0, 200) } : null; }
+    if (!upd.info) return manual === true ? { none: true, latest: report.latest || null } : null;
+    return { version: upd.info.version, canInstall: !!(upd.info.asset && portable()) };
   });
   ipcMain.handle('update-download', async (e) => {
     if (!fromApp(e) || !upd.info?.asset || !portable() || upd.busy) return upd.ready;
