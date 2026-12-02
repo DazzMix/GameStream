@@ -799,10 +799,14 @@ $('preset').onchange = () => {
 $('settings-button').onclick = () => togglePanel('settings');
 if (window.desktop) $('audio-note').textContent = '«Авто»: при выборе окна передаётся только звук этой программы, при выборе экрана — всё, кроме Discord и этого приложения.';
 else {
-  $('set-game').closest('label').hidden = true;
-  for (const el of document.querySelectorAll('[data-desktop]')) el.hidden = true;
+  // Нативные функции не исчезают из интерфейса браузерного HTML: они видны,
+  // но отключены с пометкой «Только Windows». В Electron все элементы активны.
+  for (const el of document.querySelectorAll('[data-desktop]')) {
+    el.classList.add('desktop-locked');
+    for (const control of el.querySelectorAll('input, select, button')) control.disabled = true;
+  }
   $('set-audio').options[0].textContent = 'Авто (звук окна или вкладки, если браузер позволяет)';
-  $('audio-note').textContent = 'Браузер не умеет исключать Discord. Для этого нужно приложение для Windows.';
+  $('audio-note').textContent = 'Нативные функции (оверлей, системные эффекты и приоритет игры) работают в приложении Windows. В браузере настройки сохранены, но недоступны.';
 }
 load();
 

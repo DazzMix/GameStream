@@ -3,27 +3,25 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>GameStream overlay</title>
 <style>
-:root { --scale: 1; --op: 1; }
+:root { --scale: 1; --op: 1; --glass: rgba(17, 18, 30, .91); --edge: rgba(175, 163, 255, .28); --accent: #b7aaff; --text: #f0eff8; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
-body { font: 15px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-#chat { position: fixed; width: 340px; display: flex; flex-direction: column; gap: 6px; zoom: var(--scale); opacity: var(--op); }
-.tr #chat { top: 14px; right: 14px; align-items: flex-end; } .tl #chat { top: 14px; left: 14px; align-items: flex-start; }
-.br #chat { bottom: 14px; right: 14px; align-items: flex-end; } .bl #chat { bottom: 14px; left: 14px; align-items: flex-start; }
-.bubble { max-width: 100%; background: rgba(15, 19, 32, .74); color: #e9ecf8; border: 1px solid rgba(255, 255, 255, .09);
-  border-radius: 14px 14px 4px 14px; padding: 7px 12px; overflow-wrap: anywhere; box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
-  animation: in .22s ease-out; transition: opacity .5s, transform .5s; }
-.tl .bubble, .bl .bubble { border-radius: 14px 14px 14px 4px; }
-.bubble.mention { border-color: #38d6b5; background: rgba(12, 52, 48, .82); }
+body { font: 15px/1.38 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+#chat { position: fixed; width: 360px; display: flex; flex-direction: column; gap: 8px; zoom: var(--scale); opacity: var(--op); }
+.tr #chat { top: 16px; right: 16px; align-items: flex-end; } .tl #chat { top: 16px; left: 16px; align-items: flex-start; }
+.br #chat { bottom: 16px; right: 16px; align-items: flex-end; } .bl #chat { bottom: 16px; left: 16px; align-items: flex-start; }
+.bubble { max-width: 100%; padding: 10px 14px; color: var(--text); background: var(--glass); border: 1px solid var(--edge); border-radius: 15px 15px 6px 15px; overflow-wrap: anywhere; box-shadow: 0 10px 30px rgba(0, 0, 0, .42), inset 0 1px rgba(255,255,255,.035); backdrop-filter: blur(18px); animation: in .22s ease-out; transition: opacity .5s, transform .5s; }
+.tl .bubble, .bl .bubble { border-radius: 15px 15px 15px 6px; }
+.bubble.mention { border-color: rgba(169, 155, 255, .78); background: rgba(48, 39, 84, .94); box-shadow: 0 10px 34px rgba(78, 60, 150, .25); }
 .bubble.out { opacity: 0; transform: translateX(24px); }
 .tl .bubble.out, .bl .bubble.out { transform: translateX(-24px); }
-.bubble b { color: #38d6b5; font-weight: 600; margin-right: 6px; }
+.bubble b { color: var(--accent); font-weight: 750; margin-right: 7px; }
 .bubble span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
-.bubble.notice { background: rgba(80, 60, 160, .8); }
+.bubble.notice { background: rgba(34, 52, 72, .94); border-color: rgba(119, 216, 238, .38); }
 @keyframes in { from { opacity: 0; transform: translateY(8px) scale(.96); } }
-#stats { padding: 4px 11px; border-radius: 999px; background: rgba(15, 19, 32, .66); color: #e9ecf8; font-size: 13px; white-space: nowrap; }
+#stats { padding: 6px 12px; color: var(--text); background: rgba(17, 18, 30, .88); border: 1px solid var(--edge); border-radius: 999px; box-shadow: 0 6px 22px rgba(0,0,0,.34); font-size: 11px; font-weight: 650; white-space: nowrap; backdrop-filter: blur(18px); }
 .tr #stats, .tl #stats { order: -1; } .br #stats, .bl #stats { order: 1000; }
-#stats.warn { color: #ffcf6b; }
-.fx { position: fixed; left: 0; top: 0; line-height: 1; will-change: transform, opacity; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .35)); }
+#stats.warn { color: #ffca80; }
+.fx { position: fixed; left: 0; top: 0; line-height: 1; will-change: transform, opacity; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; filter: drop-shadow(0 3px 7px rgba(0, 0, 0, .42)); }
 .screen { position: fixed; inset: 0; opacity: 0; pointer-events: none; }
 #flash { background: #fff; z-index: 10; }
 #boom { background: radial-gradient(circle at 50% 55%, #fff6c8 0%, #ff9a2e 35%, #c21800 80%); z-index: 10; }

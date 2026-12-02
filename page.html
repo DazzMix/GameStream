@@ -3,214 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Трансляции</title>
-<style>:root { --ink: #0f1320; --panel: #171c2e; --raised: #222942; --line: #2d3555; --text: #e9ecf8; --muted: #98a0bd; --mint: #38d6b5; --peri: #8b9cff; --live: #ff5470; color-scheme: dark; }
-* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
-@keyframes pop { from { opacity: 0; transform: scale(.96); } }
-body { margin: 0; background: var(--ink); color: var(--text); font: 14px/1.45 OnestVariable, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-[hidden] { display: none !important; }
-h1, h3 { font-family: Unbounded, "Segoe UI", sans-serif; font-weight: 600; margin: 0; }
-h1 { font-size: 26px; } h3 { font-size: 13px; }
-input, button, select { font: inherit; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised); color: var(--text); }
-button { cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; transition: background .15s, border-color .15s, scale .1s; }
-button:hover { border-color: var(--peri); }
-button:active { scale: .97; }
-:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-button svg { width: 17px; height: 17px; flex: none; }
-button.primary, #share, .watch { background: var(--mint); border-color: var(--mint); color: var(--ink); font-weight: 600; }
-button.danger, #share.danger { background: var(--live); border-color: var(--live); color: var(--ink); }
-input[type="checkbox"], input[type="range"] { accent-color: var(--mint); }
-input[type="range"] { width: 100%; height: 24px; appearance: none; background: transparent; }
-input[type="range"]::-webkit-slider-runnable-track { width: 100%; height: 6px; background: var(--line); border-radius: 3px; }
-input[type="range"]::-webkit-slider-thumb { appearance: none; height: 16px; width: 16px; border-radius: 50%; background: var(--mint); margin-top: -5px; }
-select { position: relative; z-index: 1; min-width: 0; }
-select:focus { z-index: 8; }
-label:has(select:focus) { position: relative; z-index: 8; }
-#settings label, #fx-settings label, #voice-settings label { min-width: 0; padding: 8px 10px; border: 1px solid #ffffff0b; border-radius: 10px; background: #ffffff04; }
-#settings input[type="range"], #fx-settings input[type="range"] { width: 100%; }
-input[type="range"]#set-mbps { padding: 0; }
-select { max-width: 100%; }
-#login { width: min(380px, calc(100% - 32px)); margin: 5vh auto; display: grid; gap: 10px; padding: 28px; background: var(--panel); border-radius: 20px; text-align: center; }
-#login [data-logo] { width: 132px; margin: 0 auto; }
-#login label, #login details { text-align: left; }
-#login summary { cursor: pointer; color: var(--muted); }
-#login details input { width: 100%; margin-top: 8px; }
-#error { color: var(--live); margin: 0; min-height: 1em; }
-.version { color: var(--muted); font-size: 12px; margin: 0; }
-#update { position: fixed; z-index: 5; left: 50%; top: 10px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; background: var(--peri); color: var(--ink); padding: 8px 8px 8px 16px; border-radius: 14px; font-weight: 600; white-space: nowrap; }
-main { display: grid; grid-template-columns: 220px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); height: 100dvh; min-height: 0; overflow: hidden; }
-aside, #chat { background: var(--panel); padding: 16px; overflow: auto; }
-aside { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
-aside .version { margin-top: auto; }
-#logout { align-self: stretch; margin-top: 0; }
-section { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; overflow: hidden; background: var(--ink); }
-#stage { min-height: 0; }
-section:has(#voice-settings:not([hidden])), section:has(#settings:not([hidden])), section:has(#fx-settings:not([hidden])) { grid-template-rows: minmax(120px, 1fr) auto auto; }
-#voice-settings, #settings, #fx-settings { grid-row: 2; min-height: 0; border-top: 1px solid var(--line); }
-#stage { grid-row: 1; }
-nav { grid-row: 3; }
-.brand { display: flex; align-items: center; gap: 8px; font: 600 14px Unbounded, sans-serif; }
-.brand [data-logo] { width: 34px; flex: none; }
-ul { list-style: none; padding: 0; margin: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
-li { display: flex; align-items: center; gap: 9px; overflow-wrap: anywhere; }
-li::before { content: attr(data-initial); flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--avatar, var(--raised)); color: #fff; display: grid; place-items: center; font-weight: 700; }
-section { min-height: 0; min-width: 0; }
-#chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-#chat { position: relative; overflow: hidden; }
-.chat-logo { position: absolute; top: 50%; left: 50%; width: 170px; transform: translate(-50%, -50%); pointer-events: none; opacity: .9; transition: opacity .4s; }
-#chat:has(#log p) .chat-logo { opacity: .14; }
-#log, #send { position: relative; }
-#stage { min-height: 0; overflow: auto; display: grid; gap: 12px; padding: 14px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); align-content: start; }
-.player { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16 / 9; align-self: start; }
-.player video { width: 100%; height: 100%; object-fit: contain; display: block; }
-.player:fullscreen { border-radius: 0; aspect-ratio: auto; }
-.player .top, .player .bar { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; transition: opacity .2s; }
-.player .top { top: 0; background: linear-gradient(#000c, #0000); pointer-events: none; }
-.player .bar { bottom: 0; background: linear-gradient(#0000, #000d); }
-.player .bar button { background: #0008; padding: 6px 10px; }
-.player .qmenu { position: absolute; z-index: 3; right: 10px; bottom: 54px; min-width: 190px; max-height: calc(100% - 70px); overflow: auto; padding: 6px; background: #171c2ef2; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px #0009; animation: pop .14s ease-out; }
-.player .qmenu h4 { margin: 4px 10px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.player .qmenu button { display: flex; width: 100%; justify-content: space-between; gap: 14px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; }
-.player .qmenu button:hover { background: var(--line); }
-.player .qmenu button.on { color: var(--mint); font-weight: 600; }
-.player .qmenu p.warn { color: #ffb86b; }
-.player .qmenu p { margin: 4px 10px 2px; font-size: 11px; line-height: 1.3; color: var(--muted); }
-.player .bar .stop { background: var(--live); border-color: var(--live); color: var(--ink); font-weight: 600; }
-.player .spacer { flex: 1; }
-.player .volume { width: 130px; min-width: 60px; padding: 0; accent-color: var(--mint); }
-.player .percent { font-size: 13px; min-width: 42px; }
-.player .live { background: var(--live); color: var(--ink); border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700; }
-.player .watch { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 12px 28px; }
-.player .stats { display: none; position: absolute; top: 40px; left: 10px; right: 10px; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
-.player.show-stats .stats { display: block; }
-.player.idle:not(.waiting) .top, .player.idle:not(.waiting) .bar { opacity: 0; }
-.player.idle:not(.waiting) { cursor: none; }
-.player.idle:focus-within .bar { opacity: 1; }
-#login label { font-size: 14px; display: flex; gap: 8px; align-items: center; }
-nav { position: relative; z-index: 2; flex: none; display: grid; grid-template-columns: minmax(140px, 1.3fr) repeat(3, minmax(90px, .8fr)) minmax(160px, 1.2fr); grid-template-rows: auto auto; gap: 8px; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); }
-nav > * { min-width: 0; }
-#share { grid-column: 1 / -1; grid-row: 2; min-height: 44px; font-size: 15px; }
-#status { grid-column: 1 / -1; }
-#status:empty { display: none; }
-@media (max-width: 1100px) { nav { grid-template-columns: repeat(3, minmax(0, 1fr)); } #share { grid-column: 1 / -1; grid-row: auto; } #status { grid-column: 1 / -1; } }
-@media (min-width: 1101px) { nav #preset { grid-column: 1 / 3; grid-row: 2; } nav #voice-button, nav #fx-button, nav #settings-button { grid-row: 1; } nav #share { grid-column: 4 / -1; grid-row: 1; } nav #switch, nav #rec, nav #mic { grid-row: 2; } nav #status { grid-column: 1 / -1; } }
-@media (max-width: 520px) { nav { grid-template-columns: repeat(2, minmax(0, 1fr)); } nav #preset { grid-column: 1 / -1; } }
-#log { flex: 1; overflow: auto; overflow-wrap: anywhere; }
-#send { display: flex; gap: 6px; }
-#send input { flex: 1; min-width: 0; }
-#send button { padding: 9px 10px; }
-#emoji-panel { position: absolute; z-index: 3; left: 8px; right: 8px; bottom: 64px; height: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px #0007; animation: pop .16s ease-out; }
-#emoji-panel button { padding: 0; border-radius: 8px; border-color: transparent; background: transparent; font: 20px/1 "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; height: 34px; }
-#emoji-panel button:hover, #emoji-panel button.on { background: var(--line); border-color: transparent; }
-#emoji-panel input { width: 100%; flex: none; }
-.emoji-tabs, .emoji-tones { display: flex; flex: none; }
-.emoji-tabs button, .emoji-tones button { flex: 1; min-width: 0; font-size: 17px; }
-.emoji-grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); align-content: start; }
-.emoji-grid p { grid-column: 1 / -1; color: var(--muted); text-align: center; margin: 20px 0; }
-
-#fx-settings .group { grid-column: 1 / -1; margin: 6px 0 0; color: var(--mint); font-weight: 600; }
-#fx-settings select, #fx-settings .hotkey { width: 100%; }
-.msg { position: relative; margin: 6px 0; padding: 2px 6px; border-radius: 8px; animation: rise .18s ease-out; }
-.msg.own { background: #ffffff08; }
-.msg:hover { background: #ffffff0a; }
-.msg.mention { background: #38d6b522; box-shadow: inset 3px 0 var(--mint); }
-.chat-img { display: block; max-width: 100%; max-height: 220px; margin-top: 4px; border-radius: 8px; cursor: zoom-in; }
-.reacts { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
-.react { padding: 0 7px; font-size: 12px; border-radius: 10px; animation: pop .15s ease-out; }
-.react.mine { border-color: var(--mint); }
-.react-add { position: absolute; top: 0; right: 2px; padding: 0 6px; border-radius: 8px; border-color: transparent; background: transparent; opacity: 0; font-size: 13px; }
-.msg:hover .react-add, .react-add:focus-visible { opacity: 1; }
-.react-pop { position: absolute; z-index: 4; right: 0; top: 100%; display: flex; gap: 2px; padding: 4px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px #0008; animation: pop .14s ease-out; }
-.react-pop button { padding: 2px 5px; font-size: 18px; border-color: transparent; background: transparent; }
-#mention-list { position: absolute; z-index: 3; left: 8px; right: 8px; bottom: 64px; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; animation: rise .14s ease-out; }
-#mention-list button { justify-content: flex-start; border: 0; border-radius: 0; background: transparent; }
-#mention-list button:hover { background: var(--line); }
-#viewer { max-width: 92vw; } #viewer img { max-width: 100%; max-height: 80vh; display: block; margin: 0 auto 10px; }
-#rec.danger { background: var(--live); border-color: var(--live); color: var(--ink); font-weight: 600; }
-#update button + button { margin-left: -4px; }
-@media (max-width: 800px) {
-  main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(220px, 42vh); height: 100dvh; overflow: hidden; }
-  aside { display: none; }
-  section { min-height: 0; }
-  #chat { height: auto; min-height: 0; }
-}
-#status { align-self: center; color: var(--muted); font-size: 13px; }
-#settings, #fx-settings, #voice-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; padding: 10px; background: var(--panel); max-height: min(40vh, 380px); overflow: auto; overscroll-behavior: contain; animation: rise .18s ease-out; }
-#settings label, #fx-settings label, #voice-settings label { display: grid; gap: 4px; font-size: 13px; align-content: start; text-align: center; justify-items: center; }
-#settings select, #fx-settings select, #voice-settings select { width: 100%; }
-#audio-note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13px; }
-.stats { display: block; white-space: pre-line; color: var(--muted); margin: 4px 0; }
-dialog { background: var(--panel); color: var(--text); border: 0; border-radius: 10px; max-width: 800px; width: 90vw; }
-#sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 60vh; overflow: auto; margin-bottom: 10px; }
-#sources button { background: var(--raised); display: grid; gap: 4px; overflow-wrap: anywhere; }
-#sources img { width: 100%; }
-#voice-settings label { min-width: 0; }
-#users li { flex-wrap: wrap; }
-#users li span { flex: 1; min-width: 0; }
-#users li > input { display: none; }
-#users li > small { display: none; }
-#users li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#users li .user-volume { flex: none; margin-left: auto; }
-.user-volume[hidden] { display: none; }
-#users li small { color: var(--muted); width: 38px; }
-.user-volume { position: relative; margin-left: auto; }
-.user-volume > button { border: 0; background: transparent; padding: 6px; }
-.user-volume-pop { position: fixed; z-index: 100; top: 0; left: 0; width: 232px; max-width: calc(100vw - 16px); padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: #20263a; box-shadow: 0 12px 36px #0009; }
-.user-volume-pop::before { content: ''; position: absolute; top: -6px; left: var(--arrow-x, 20px); margin-left: -5px; width: 10px; height: 10px; background: #20263a; transform: rotate(45deg); border-left: 1px solid var(--line); border-top: 1px solid var(--line); }
-.user-volume-pop.up::before { top: auto; bottom: -6px; transform: rotate(225deg); }
-.user-volume-pop[hidden] { display: none; }
-.user-volume-pop label { display: grid; gap: 8px; color: var(--muted); font-size: 12px; align-content: start; }
-.user-volume-pop input[type="range"] { margin: 8px 0; }
-.user-volume-pop .volume-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
-.user-volume-pop .volume-actions button { padding: 5px 12px; font-size: 12px; }
-#users li.speaking::before { box-shadow: 0 0 0 3px var(--mint); background: var(--mint); color: var(--ink); }
-#logout { align-self: flex-start; margin-top: auto; }
-#toasts { position: fixed; z-index: 9; left: 50%; top: 10px; transform: translateX(-50%); display: grid; gap: 8px; justify-items: center; pointer-events: none; }
-.toast { pointer-events: auto; cursor: pointer; max-width: min(480px, 92vw); background: var(--peri); color: var(--ink); padding: 8px 14px; border-radius: 14px; font-weight: 600; box-shadow: 0 8px 28px #0007; overflow-wrap: anywhere; }
-.toast.error { background: var(--live); }
-/* панель администратора */
-#admin { height: 100dvh; display: flex; flex-direction: column; min-height: 0; }
-.adm-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.adm-top .brand [data-logo] { width: 30px; }
-.adm-badge { margin-left: 6px; padding: 2px 8px; border-radius: 6px; background: var(--peri); color: var(--ink); font: 600 11px Onest, sans-serif; }
-#adm-add { display: flex; gap: 8px; flex: 1 1 320px; max-width: 520px; }
-#adm-add input { flex: 1; min-width: 0; }
-#adm-summary { color: var(--muted); font-size: 13px; margin-left: auto; }
-#adm-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
-#adm-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); gap: 14px; align-items: start; }
-.adm-room, #adm-bans { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 12px; min-width: 0; }
-.adm-room.locked { border-color: var(--live); }
-.adm-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
-.adm-head h3 { margin-bottom: 2px; }
-.adm-head small, .adm-who small, .adm-ban small { color: var(--muted); font-size: 12px; }
-.adm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.adm-actions button, .adm-ban button { padding: 5px 10px; font-size: 12px; }
-.adm-actions button.danger { background: transparent; color: var(--live); border-color: var(--live); }
-.adm-actions button.danger:hover { background: var(--live); color: var(--ink); }
-.adm-users { display: grid; gap: 6px; }
-.adm-user { display: grid; grid-template-columns: minmax(120px, 1fr) auto; gap: 6px 12px; align-items: center; padding: 8px 10px; background: #ffffff04; border: 1px solid #ffffff0b; border-radius: 10px; }
-.adm-who { display: grid; min-width: 0; }
-.adm-who strong { overflow-wrap: anywhere; }
-.adm-flags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
-.adm-user .adm-actions { grid-column: 1 / -1; }
-.adm-tag { padding: 1px 8px; border-radius: 10px; background: var(--raised); font-size: 12px; color: var(--muted); }
-.adm-tag.live { background: var(--live); color: var(--ink); font-weight: 600; }
-.adm-empty { margin: 0; color: var(--muted); }
-.adm-log summary { cursor: pointer; color: var(--muted); }
-.adm-chat { max-height: 200px; overflow: auto; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
-.adm-chat time, .adm-chat .sys { color: var(--muted); }
-.adm-ban { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
-.adm-ban small { flex: 1; }
-#adm-dialog { width: min(440px, 92vw); }
-#adm-form { display: grid; gap: 10px; }
-#adm-form textarea { width: 100%; resize: vertical; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised); color: var(--text); font: inherit; }
-#adm-form .adm-buttons { display: flex; justify-content: flex-end; gap: 8px; }
-#adm-minutes-label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
-#adm-hint:empty { display: none; }
-#adm-ok.danger { background: var(--live); border-color: var(--live); color: var(--ink); font-weight: 600; }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-</style>
+<title>GameStream — Игровые трансляции</title>
+<style>/*CSS*/</style>
 </head>
 <body>
 <div id="update" role="status" hidden><span id="update-text"></span><button type="button" id="update-button" data-button="download">Скачать</button></div>
@@ -226,54 +20,13 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
   <p class="version"></p>
 </form>
 <main id="app" hidden>
-  <aside><div class="brand"><div data-logo></div>GameStream</div><h3>Участники</h3><ul id="users"></ul><button type="button" id="logout" data-button="logout">Выйти</button><p class="version"></p></aside>
-  <section>
-    <div id="stage"></div>
-    <div id="voice-settings" hidden>
-      <label>Микрофон<select id="voice-mic"></select></label>
-      <label>Куда выводить звук<select id="voice-output"></select></label>
-      <label>Режим<select id="voice-mode"><option value="open">Микрофон всегда открыт</option><option value="ptt">Нажми и говори</option></select></label>
-      <label>Говорить, пока нажата<button type="button" id="voice-key"></button></label>
+  <nav id="controlbar" aria-label="Управление трансляцией">
+    <div class="nav-brand">
+      <div data-logo></div>
+      <div class="nav-brand-copy"><strong>GameStream</strong><span>PLAY TOGETHER</span></div>
     </div>
-    <div id="settings" hidden>
-      <label>Разрешение<select id="set-height"><option value="480">480p</option><option value="720">720p</option><option value="900">900p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="0">Как у источника</option></select></label>
-      <label>Кадров в секунду<select id="set-fps"><option value="15">15</option><option value="30">30</option><option value="60" selected>60</option><option value="90">90</option><option value="120">120</option></select></label>
-      <label>Битрейт на зрителя: <b id="out-mbps"></b><input type="range" id="set-mbps" min="1" max="50" step="1" value="12"></label>
-      <label>Общий лимит отдачи<select id="set-total"><option value="0" selected>Без лимита</option><option value="5">5 Мбит/с</option><option value="10">10 Мбит/с</option><option value="20">20 Мбит/с</option><option value="30">30 Мбит/с</option><option value="50">50 Мбит/с</option><option value="100">100 Мбит/с</option></select></label>
-      <label>Кодек<select id="set-codec"><option value="auto" selected>Авто (видеокарта, если может)</option><option value="h264">H264</option><option value="vp9">VP9</option><option value="av1">AV1</option><option value="vp8">VP8</option></select></label>
-      <label>При слабой сети<select id="set-priority"><option value="balanced" selected>Баланс (стабильное разрешение)</option><option value="smooth">Сохранять плавность</option><option value="sharp">Сохранять чёткость</option></select></label>
-      <label>Звук трансляции<select id="set-audio"><option value="auto" selected>Авто (без Discord)</option><option value="system">Весь системный звук</option><option value="none">Без звука</option></select></label>
-      <label>Качество звука<select id="set-audio-kbps"><option value="96">96 кбит/с</option><option value="128">128 кбит/с</option><option value="192" selected>192 кбит/с</option><option value="256">256 кбит/с</option><option value="320">320 кбит/с</option></select></label>
-      <label>Курсор мыши в эфире<select id="set-cursor"><option value="show" selected>Показывать</option><option value="hide">Скрывать</option></select></label>
-      <label>Буфер при просмотре<select id="set-buffer"><option value="0" selected>Авто</option><option value="100">100 мс</option><option value="250">250 мс</option><option value="500">500 мс</option><option value="1000">1 секунда</option></select></label>
-      <label><span><input type="checkbox" id="set-preview"> Показывать мне свою трансляцию (нагружает ПК)</span></label>
-      <label><span><input type="checkbox" id="set-game"> Приоритет игре (стрим уступает процессор)</span></label>
-      <p id="audio-note"></p>
-    </div>
-    <div id="fx-settings" hidden>
-      <p class="group" data-desktop>Оверлей поверх игры</p>
-      <label data-desktop><span><input type="checkbox" data-pref="overlay" checked> Показывать чат поверх игры во время трансляции</span></label>
-      <label data-desktop>Угол экрана<select data-pref="corner"><option value="tr" selected>Справа вверху</option><option value="tl">Слева вверху</option><option value="br">Справа внизу</option><option value="bl">Слева внизу</option></select></label>
-      <label data-desktop>Размер облачков<select data-pref="size"><option value="0.85">Маленький</option><option value="1" selected>Обычный</option><option value="1.25">Крупный</option><option value="1.5">Очень крупный</option></select></label>
-      <label data-desktop>Прозрачность: <b id="out-opacity"></b><input type="range" data-pref="opacity" min="30" max="100" step="5" value="100"></label>
-      <label data-desktop>Сколько висит сообщение<select data-pref="life"><option value="0.6">Недолго</option><option value="1" selected>Обычно</option><option value="1.6">Дольше</option><option value="2.5">Очень долго</option></select></label>
-      <label data-desktop><span><input type="checkbox" data-pref="ostats" checked> Зрители и качество связи в оверлее</span></label>
-      <label data-desktop>Скрыть или показать оверлей<button type="button" id="hk-overlay" class="hotkey"></button></label>
-      <label data-desktop>Режим «не беспокоить»<button type="button" id="hk-dnd" class="hotkey"></button></label>
-      <p class="group">Эффекты, звуки, уведомления</p>
-      <label data-desktop><span><input type="checkbox" data-pref="effects" checked> Эффекты по смайликам: 💡 вспышка, 💣 взрыв, ❄️ снег, 🎉 конфетти</span></label>
-      <label data-desktop><span><input type="checkbox" data-pref="ring" checked> Звуки эффектов (звон после вспышки, взрыв)</span></label>
-      <label data-desktop>Громкость эффектов (вспышка, взрыв): <b id="out-fx"></b><input type="range" data-pref="fxVol" min="0" max="100" step="5" value="100"></label>
-      <label><span><input type="checkbox" id="set-dnd"> Не беспокоить: без эффектов, звуков и уведомлений</span></label>
-      <label><span><input type="checkbox" data-pref="sndIn" checked> Звук входящих сообщений</span></label>
-      <label><span><input type="checkbox" data-pref="sndOut" checked> Звук моих сообщений</span></label>
-      <label>Громкость звуков чата: <b id="out-snd"></b><input type="range" data-pref="sndVol" min="0" max="100" step="5" value="100"></label>
-      <label><span><input type="checkbox" data-pref="notifyLive" checked> Уведомлять, когда кто-то начал трансляцию</span></label>
-      <p class="group" data-desktop>Обновления</p>
-      <label data-desktop><span><input type="checkbox" data-pref="autoupdate" checked> Скачивать новые версии автоматически</span></label>
-      <label data-desktop><button type="button" id="check-updates">Проверить обновления</button><small id="update-status"></small></label>
-    </div>
-    <nav>
+    <div class="nav-profile">
+      <label for="preset">ПРОФИЛЬ ТРАНСЛЯЦИИ</label>
       <select id="preset">
         <option value="game">Игра на среднем ПК (720p 60)</option>
         <option value="low">720p 30 FPS</option>
@@ -282,16 +35,132 @@ dialog { background: var(--panel); color: var(--text); border: 0; border-radius:
         <option value="max">1440p 60 FPS</option>
         <option value="custom">Свои настройки</option>
       </select>
-      <button type="button" id="voice-button" data-button="mic">Голос</button>
-      <button type="button" id="fx-button" data-button="sparkles">Чат и оверлей</button>
-      <button type="button" id="settings-button" data-button="settings">Настройки</button>
+    </div>
+    <div class="nav-primary-actions">
       <button id="share">Начать трансляцию</button>
       <button type="button" id="switch" data-button="windows" hidden>Сменить окно</button>
       <button type="button" id="rec" data-button="rec" hidden>Запись</button>
+    </div>
+    <div class="nav-voice-actions">
+      <button type="button" id="voice-button" data-button="mic">Голос</button>
       <button id="mic">Включить микрофон</button>
-      <span id="status"></span>
-    </nav>
+    </div>
+    <div class="nav-settings-actions">
+      <button type="button" id="fx-button" data-button="sparkles">Чат и оверлей</button>
+      <button type="button" id="settings-button" data-button="settings">Настройки</button>
+    </div>
+    <span id="status" aria-live="polite"></span>
+  </nav>
+
+  <aside aria-label="Участники комнаты">
+    <div class="aside-heading"><div><span class="eyebrow">ВАША КОМНАТА</span><h3>Участники</h3></div><span class="online-dot" title="Комната активна"></span></div>
+    <ul id="users"></ul>
+    <button type="button" id="logout" data-button="logout">Выйти из комнаты</button>
+    <p class="version"></p>
+  </aside>
+
+  <section aria-label="Трансляции">
+    <div id="stage"></div>
+
+    <div id="voice-settings" class="inspector-panel" hidden>
+      <div class="inspector-head"><div><span class="eyebrow">VOICE SETTINGS</span><h2>Голосовая связь</h2><p>Устройства и режим работы микрофона</p></div><span class="inspector-mark">01</span></div>
+      <div class="settings-layout">
+        <fieldset class="settings-group">
+          <legend>Устройства</legend>
+          <div class="settings-group-grid">
+            <label>Микрофон<select id="voice-mic"></select></label>
+            <label>Куда выводить звук<select id="voice-output"></select></label>
+          </div>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>Управление микрофоном</legend>
+          <div class="settings-group-grid">
+            <label>Режим<select id="voice-mode"><option value="open">Микрофон всегда открыт</option><option value="ptt">Нажми и говори</option></select></label>
+            <label>Говорить, пока нажата<button type="button" id="voice-key"></button></label>
+          </div>
+        </fieldset>
+      </div>
+    </div>
+
+    <div id="settings" class="inspector-panel" hidden>
+      <div class="inspector-head"><div><span class="eyebrow">STREAM CONFIGURATION</span><h2>Настройки трансляции</h2><p>Качество изображения, звук и нагрузка на компьютер</p></div><span class="inspector-mark">02</span></div>
+      <div class="settings-layout">
+        <fieldset class="settings-group">
+          <legend>Видео и качество</legend>
+          <div class="settings-group-grid">
+            <label>Разрешение<select id="set-height"><option value="480">480p</option><option value="720">720p</option><option value="900">900p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="0">Как у источника</option></select></label>
+            <label>Кадров в секунду<select id="set-fps"><option value="15">15</option><option value="30">30</option><option value="60" selected>60</option><option value="90">90</option><option value="120">120</option></select></label>
+            <label>Битрейт на зрителя: <b id="out-mbps"></b><input type="range" id="set-mbps" min="1" max="50" step="1" value="12"></label>
+            <label>Общий лимит отдачи<select id="set-total"><option value="0" selected>Без лимита</option><option value="5">5 Мбит/с</option><option value="10">10 Мбит/с</option><option value="20">20 Мбит/с</option><option value="30">30 Мбит/с</option><option value="50">50 Мбит/с</option><option value="100">100 Мбит/с</option></select></label>
+            <label>Кодек<select id="set-codec"><option value="auto" selected>Авто (видеокарта, если может)</option><option value="h264">H264</option><option value="vp9">VP9</option><option value="av1">AV1</option><option value="vp8">VP8</option></select></label>
+            <label>При слабой сети<select id="set-priority"><option value="balanced" selected>Баланс (стабильное разрешение)</option><option value="smooth">Сохранять плавность</option><option value="sharp">Сохранять чёткость</option></select></label>
+          </div>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>Аудио и захват</legend>
+          <div class="settings-group-grid">
+            <label>Звук трансляции<select id="set-audio"><option value="auto" selected>Авто (без Discord)</option><option value="system">Весь системный звук</option><option value="none">Без звука</option></select></label>
+            <label>Качество звука<select id="set-audio-kbps"><option value="96">96 кбит/с</option><option value="128">128 кбит/с</option><option value="192" selected>192 кбит/с</option><option value="256">256 кбит/с</option><option value="320">320 кбит/с</option></select></label>
+            <label>Курсор мыши в эфире<select id="set-cursor"><option value="show" selected>Показывать</option><option value="hide">Скрывать</option></select></label>
+            <label>Буфер при просмотре<select id="set-buffer"><option value="0" selected>Авто</option><option value="100">100 мс</option><option value="250">250 мс</option><option value="500">500 мс</option><option value="1000">1 секунда</option></select></label>
+          </div>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>Производительность</legend>
+          <div class="settings-group-grid">
+            <label class="check-setting"><span><input type="checkbox" id="set-preview"> Показывать мне свою трансляцию (нагружает ПК)</span></label>
+            <label class="check-setting" data-desktop><span><input type="checkbox" id="set-game"> Приоритет игре (стрим уступает процессор)</span></label>
+          </div>
+          <p id="audio-note" class="settings-note"></p>
+        </fieldset>
+      </div>
+    </div>
+
+    <div id="fx-settings" class="inspector-panel" hidden>
+      <div class="inspector-head"><div><span class="eyebrow">CHAT & OVERLAY</span><h2>Чат и оверлей</h2><p>Внешний вид сообщений, эффекты, уведомления и звуки</p></div><span class="inspector-mark">03</span></div>
+      <div class="settings-layout">
+        <fieldset class="settings-group" data-desktop>
+          <legend>Оверлей поверх игры</legend>
+          <div class="settings-group-grid">
+            <label class="check-setting"><span><input type="checkbox" data-pref="overlay" checked> Показывать чат поверх игры во время трансляции</span></label>
+            <label>Угол экрана<select data-pref="corner"><option value="tr" selected>Справа вверху</option><option value="tl">Слева вверху</option><option value="br">Справа внизу</option><option value="bl">Слева внизу</option></select></label>
+            <label>Размер облачков<select data-pref="size"><option value="0.85">Маленький</option><option value="1" selected>Обычный</option><option value="1.25">Крупный</option><option value="1.5">Очень крупный</option></select></label>
+            <label>Прозрачность: <b id="out-opacity"></b><input type="range" data-pref="opacity" min="30" max="100" step="5" value="100"></label>
+            <label>Сколько висит сообщение<select data-pref="life"><option value="0.6">Недолго</option><option value="1" selected>Обычно</option><option value="1.6">Дольше</option><option value="2.5">Очень долго</option></select></label>
+            <label class="check-setting"><span><input type="checkbox" data-pref="ostats" checked> Зрители и качество связи в оверлее</span></label>
+            <label>Скрыть или показать оверлей<button type="button" id="hk-overlay" class="hotkey"></button></label>
+            <label>Режим «не беспокоить»<button type="button" id="hk-dnd" class="hotkey"></button></label>
+          </div>
+        </fieldset>
+        <fieldset class="settings-group" data-desktop>
+          <legend>Эффекты</legend>
+          <div class="settings-group-grid">
+            <label class="check-setting"><span><input type="checkbox" data-pref="effects" checked> Эффекты по смайликам: 💡 вспышка, 💣 взрыв, ❄️ снег, 🎉 конфетти</span></label>
+            <label class="check-setting"><span><input type="checkbox" data-pref="ring" checked> Звуки эффектов (звон после вспышки, взрыв)</span></label>
+            <label>Громкость эффектов: <b id="out-fx"></b><input type="range" data-pref="fxVol" min="0" max="100" step="5" value="100"></label>
+          </div>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>Звуки чата и уведомления</legend>
+          <div class="settings-group-grid">
+            <label class="check-setting"><span><input type="checkbox" id="set-dnd"> Не беспокоить: без эффектов, звуков и уведомлений</span></label>
+            <label class="check-setting"><span><input type="checkbox" data-pref="sndIn" checked> Звук входящих сообщений</span></label>
+            <label class="check-setting"><span><input type="checkbox" data-pref="sndOut" checked> Звук моих сообщений</span></label>
+            <label>Громкость звуков чата: <b id="out-snd"></b><input type="range" data-pref="sndVol" min="0" max="100" step="5" value="100"></label>
+            <label class="check-setting"><span><input type="checkbox" data-pref="notifyLive" checked> Уведомлять, когда кто-то начал трансляцию</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="settings-group" data-desktop>
+          <legend>Обновления</legend>
+          <div class="settings-group-grid">
+            <label class="check-setting"><span><input type="checkbox" data-pref="autoupdate" checked> Скачивать новые версии автоматически</span></label>
+            <label class="check-setting"><button type="button" id="check-updates">Проверить обновления</button><small id="update-status"></small></label>
+          </div>
+        </fieldset>
+      </div>
+    </div>
   </section>
+
   <div id="chat">
     <div class="chat-logo" data-logo></div>
     <div id="log" style="flex:1;overflow:auto;overflow-wrap:anywhere"></div>
