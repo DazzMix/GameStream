@@ -23,19 +23,20 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Compiler
-        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64
+        run: sudo apt-get update && sudo apt-get install -y g++ g++-mingw-w64-x86-64
       - name: Interface
         run: npm ci && npm run build:ui
       - name: Checks
         run: npm test && npm run check
       - name: Native tests
         run: |
-          x86_64-w64-mingw32-g++ -O2 -std=c++17 native/targets_test.cpp -o native/targets_test.exe
-          native/targets_test.exe
+          g++ -O2 -std=c++17 native/targets_test.cpp -o native/targets_test
+          native/targets_test
       - name: Windows helpers
         run: |
           x86_64-w64-mingw32-g++ -O2 -static -std=c++17 native/audiocap.cpp -o app/audiocap.exe -lole32 -luuid
           x86_64-w64-mingw32-g++ -O2 -static native/keywatch.cpp -o app/keywatch.exe -luser32
+          x86_64-w64-mingw32-g++ -O2 -static -std=c++17 native/remoteinput.cpp -o app/remoteinput.exe -luser32
       - name: Application
         working-directory: app
         run: npm ci && npx electron-builder --win portable --x64 --publish never

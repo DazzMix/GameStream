@@ -16,11 +16,13 @@ import { canReconnect, leaveWithTimeout, reconnectDelay } from './reconnect.js';
 import { createOutbox, MAX_CHAT_PACKET } from './outbox.js';
 import { toast } from './toast.js';
 import { ADMIN_PHRASE, openAdmin } from './admin.js';
+import { controlPermissions, validateRemoteInput } from './remote.js';
 
 const $ = (id) => document.getElementById(id);
 const peers = new Map();
 const myId = 'self';
-let room, chatAction, reactAction, stateAction, watchAction, adminAction, qualityAction, screen = null;
+let room, chatAction, reactAction, stateAction, watchAction, adminAction, qualityAction, inputAction, screen = null;
+let inputStatus = { ready: false, gamepad: false, reason: 'starting' };
 const dnd = () => $('set-dnd').checked;
 let roomConfig = null, reconnecting = false, lonelySince = 0;
 let reconnectTimer = null, reconnectAttempt = 0;
@@ -47,6 +49,27 @@ const signal = (id, data) => { watchAction.send(data.watch, { target: id }); if 
 // оформление, версия и проверка обновлений при запуске
 decorate();
 for (const el of document.querySelectorAll('.version')) el.textContent = 'Версия ' + APP_VERSION;
+function updateInputStatus(status) {
+  const previous = inputStatus;
+  inputStatus = status && typeof status === 'object' ? { ...inputStatus, ...status } : { ready: false, gamepad: false, reason: 'unavailable' };
+  if (!inputStatus.ready) {
+    for (const p of peers.values()) if (Object.values(p.control || {}).some(Boolean)) {
+      p.control = controlPermissions();
+      inputAction?.send({ t: 'permission', types: p.control }, { target: p.id });
+    }
+    window.desktop?.remoteInput({ t: 'reset' });
+  } else if (previous.gamepad && !inputStatus.gamepad) {
+    for (const p of peers.values()) if (p.control?.gamepad) {
+      p.control.gamepad = false;
+      inputAction?.send({ t: 'permission', types: p.control }, { target: p.id });
+    }
+    window.desktop?.remoteInput({ t: 'reset' });
+  }
+  render();
+}
+window.desktop?.remoteInputStatus().then(updateInputStatus).catch(() => {});
+window.desktop?.onRemoteInputStatus(updateInputStatus);
+
 // обновления: приложение само скачивает новую версию и заменяет себя после перезапуска; в браузере только сообщает
 let pendingUpdate = null, updateAction = null;
 function banner(text, label, action, disabled = false) {
@@ -174,11 +197,42 @@ function connect() {
   watchAction = activeRoom.makeAction('watch');
   adminAction = activeRoom.makeAction('admin');
   qualityAction = activeRoom.makeAction('quality');
+  inputAction = activeRoom.makeAction('input');
   // не принимаем заведомо oversized-пакеты ещё до их сборки в памяти
   chatAction.onReceive(({ byteLength }) => byteLength <= MAX_CHAT_PACKET);
   reactAction.onReceive(({ byteLength }) => byteLength <= 1024);
   adminAction.onReceive(({ byteLength }) => byteLength <= 2048);
   qualityAction.onReceive(({ byteLength }) => byteLength <= 256);
+  inputAction.onReceive(({ byteLength }) => byteLength <= 8192);
+  inputAction.onMessage((message, { peerId }) => {
+    if (!roomIsActive(activeRoom) || !message || typeof message !== 'object') return;
+    const p = getPeer(peerId);
+    if (message.t === 'permission') {
+      if (!p.screenId) return;
+      const previous = p.controlReceived || controlPermissions();
+      p.controlReceived = controlPermissions(message.types);
+      applyBuffer();
+      const removed = Object.keys(previous).some((type) => previous[type] && !p.controlReceived[type]);
+      if (removed) sendPeerInput(peerId, { t: 'reset' });
+      render();
+      if (Object.values(p.controlReceived).some(Boolean)) addSystem('Управление', `${p.name} выдал вам удалённое управление`);
+      else if (Object.values(previous).some(Boolean)) addSystem('Управление', `${p.name} отозвал удалённое управление`);
+      return;
+    }
+    if (message.t !== 'event' || !screen || !window.desktop || !inputStatus.ready) return;
+    const packet = validateRemoteInput(message.packet);
+    if (!packet) return;
+    const group = packet.t === 'key' ? 'keyboard' : ['move', 'abs', 'button', 'wheel'].includes(packet.t) ? 'mouse' : packet.t === 'gamepad' ? 'gamepad' : null;
+    if (packet.t === 'reset') {
+      if (p.wanted && Object.values(p.control || {}).some(Boolean)) window.desktop.remoteInput(packet);
+      return;
+    }
+    if (!p.wanted || !group || p.control?.[group] !== true || (group === 'gamepad' && !inputStatus.gamepad)) return;
+    const now = Date.now();
+    if (!p.inputWindow || now - p.inputWindow.started >= 1000) p.inputWindow = { started: now, count: 0 };
+    if (++p.inputWindow.count > 240) return;
+    window.desktop.remoteInput(packet);
+  });
 
   activeRoom.onPeerJoin(({ peerId: id }) => {
     if (!roomIsActive(activeRoom)) return;
@@ -190,7 +244,9 @@ function connect() {
   });
   activeRoom.onPeerLeave(({ peerId: id }) => {
     if (!roomIsActive(activeRoom)) return;
-    if (peers.get(id)?.watching) resume.add(id);
+    const leavingPeer = peers.get(id);
+    if (leavingPeer?.watching) { resume.add(id); sendPeerInput(id, { t: 'reset' }); }
+    if (leavingPeer && Object.values(leavingPeer.control || {}).some(Boolean)) window.desktop?.remoteInput({ t: 'reset' });
     removeVoice(id);
     peers.delete(id);
     retuneAll();
@@ -221,7 +277,9 @@ function connect() {
   watchAction.onMessage((watch, { peerId }) => {
     if (!roomIsActive(activeRoom)) return;
     const p = getPeer(peerId);
+    const stoppedWatching = p.wanted && !watch;
     p.wanted = !!watch;
+    if (stoppedWatching && Object.values(p.control || {}).some(Boolean)) window.desktop?.remoteInput({ t: 'reset' });
     updateScreenFor(p);
     retuneAll();
   });
@@ -285,6 +343,7 @@ async function reconnect(reason) {
   reconnectTimer = null;
   lonelySince = 0;
   if (reason) addChat('Система', reason);
+  revokeAllRemoteControls();
   for (const [id, p] of peers) {
     if (p.watching) resume.add(id);
     removeVoice(id);
@@ -365,7 +424,7 @@ function getPeer(id) {
   let p = peers.get(id);
   if (!p) {
     p = { id, name: 'Игрок', screenId: null, micId: null, muted: true, streams: new Map(),
-      sent: null, watching: false, wanted: false };
+      sent: null, watching: false, wanted: false, control: controlPermissions(), controlReceived: controlPermissions(), inputWindow: null };
     peers.set(id, p);
   }
   return p;
@@ -609,6 +668,7 @@ async function replaceTracks(next) {
 
 function stopShare() {
   if (!screen) return;
+  revokeAllRemoteControls();
   if (isRecording()) stopRecording().then(() => addChat('Система', 'Запись сохранена в папке «Видео\\GameStream».')).catch(console.warn);
   screen.getTracks().forEach((t) => t.stop());
   closePcm();
@@ -813,9 +873,14 @@ load();
 // буфер у зрителя: больше задержка — меньше рывков
 function applyBuffer() {
   if (!room) return;
+  // пока гостю выдано удалённое управление, буфер сводится к минимуму: важнее отклик, чем плавность
+  const controlling = [...peers.values()].some((p) => p.watching && Object.values(p.controlReceived || {}).some(Boolean));
   for (const { connection } of Object.values(room.getPeers())) {
     for (const receiver of connection?.getReceivers() || []) {
-      if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = current.buffer || null;
+      if ('jitterBufferTarget' in receiver) {
+        try { receiver.jitterBufferTarget = controlling ? 0 : (current.buffer || null); } catch (e) { console.debug(e.message); }
+      }
+      if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = controlling ? 0 : (current.buffer ? current.buffer / 1000 : null);
     }
   }
 }
@@ -943,8 +1008,101 @@ window.addEventListener('resize', () => {
 });
 
 const rows = new Map();
+let userContextMenu = null;
+function closeUserContextMenu() {
+  if (userContextMenu) userContextMenu.hidden = true;
+  document.removeEventListener('pointerdown', outsideUserContextMenu, true);
+  document.removeEventListener('keydown', escapeUserContextMenu, true);
+}
+function outsideUserContextMenu(event) {
+  if (userContextMenu && !userContextMenu.contains(event.target)) closeUserContextMenu();
+}
+function escapeUserContextMenu(event) {
+  if (event.key === 'Escape') closeUserContextMenu();
+}
+function openUserContextMenu(peerId, x, y) {
+  const peer = peers.get(peerId);
+  if (!peer || peer.admin) return;
+  if (!userContextMenu) {
+    userContextMenu = document.createElement('div');
+    userContextMenu.className = 'user-context-menu';
+    userContextMenu.hidden = true;
+    document.body.append(userContextMenu);
+  }
+  userContextMenu.replaceChildren();
+  const heading = document.createElement('strong');
+  heading.textContent = `Управление: ${peer.name}`;
+  userContextMenu.append(heading);
+  const labels = { keyboard: 'Клавиатура', mouse: 'Мышь', gamepad: 'Геймпад' };
+  for (const type of ['keyboard', 'mouse', 'gamepad']) {
+    const granted = peer.control?.[type] === true;
+    const supportsRemote = !!peer.ver && !isNewer('2.3.0', peer.ver);
+    const available = supportsRemote && !!screen && !!inputStatus.ready && (type !== 'gamepad' || !!inputStatus.gamepad);
+    const canGrant = available && !!peer.wanted;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = granted ? 'on' : '';
+    button.disabled = !granted && !canGrant;
+    button.append(document.createElement('span'));
+    button.firstChild.textContent = labels[type];
+    const status = document.createElement('small');
+    status.textContent = granted ? 'Выдано ✓' : !supportsRemote ? 'Нужна версия 2.3.0+' : type === 'gamepad' && inputStatus.ready && !inputStatus.gamepad ? 'Нужен ViGEm' : !peer.wanted ? 'Сначала Смотреть' : canGrant ? 'Выдать' : 'Недоступно';
+    button.append(status);
+    button.onclick = () => { closeUserContextMenu(); setRemoteControl(peerId, type, !granted); };
+    userContextMenu.append(button);
+  }
+  const note = document.createElement('p');
+  note.textContent = !peer.ver || isNewer('2.3.0', peer.ver) ? 'У участника устаревшая версия. Для управления обеим сторонам нужна GameStream 2.3.0 или новее.' : !screen ? 'Сначала запустите трансляцию.' : !inputStatus.ready ? 'Системное управление доступно только в приложении GameStream для Windows.' : !peer.wanted ? 'Сначала участник должен нажать «Смотреть» на вашей трансляции.' : !inputStatus.gamepad ? 'Для виртуального геймпада нужны ViGEmBus и x64 ViGEmClient.dll рядом с remoteinput.exe. Компонент снят с поддержки.' : 'Управление получит один участник; права на разные устройства можно комбинировать.';
+  userContextMenu.append(note);
+  userContextMenu.hidden = false;
+  const width = userContextMenu.offsetWidth, height = userContextMenu.offsetHeight, edge = 8;
+  userContextMenu.style.left = Math.max(edge, Math.min(x, innerWidth - width - edge)) + 'px';
+  userContextMenu.style.top = Math.max(edge, Math.min(y, innerHeight - height - edge)) + 'px';
+  document.addEventListener('pointerdown', outsideUserContextMenu, true);
+  document.addEventListener('keydown', escapeUserContextMenu, true);
+}
+function setRemoteControl(peerId, type, enabled) {
+  const peer = peers.get(peerId);
+  if (!peer || !['keyboard', 'mouse', 'gamepad'].includes(type)) return;
+  if (!peer.ver || isNewer('2.3.0', peer.ver)) return toast('Для удалённого управления обеим сторонам нужна GameStream 2.3.0 или новее', 'error');
+  if (enabled && !screen) return toast('Сначала запустите трансляцию', 'error');
+  if (enabled && !peer.wanted) return toast('Сначала участник должен нажать «Смотреть» на вашей трансляции', 'error');
+  if (enabled && !inputStatus.ready) return toast('Системное управление доступно в приложении GameStream для Windows', 'error');
+  if (enabled && type === 'gamepad' && !inputStatus.gamepad) return toast('Для геймпада нужны ViGEmBus и x64 ViGEmClient.dll рядом с remoteinput.exe', 'error');
+  // Не допускаем одновременный ввод от нескольких зрителей.
+  let revokedOther = false;
+  if (enabled) for (const other of peers.values()) {
+    if (other.id === peerId || !Object.values(other.control || {}).some(Boolean)) continue;
+    other.control = controlPermissions();
+    inputAction?.send({ t: 'permission', types: other.control }, { target: other.id });
+    revokedOther = true;
+  }
+  peer.control = { ...controlPermissions(peer.control), [type]: enabled === true };
+  inputAction?.send({ t: 'permission', types: peer.control }, { target: peerId });
+  // Освобождаем удерживаемые клавиши/кнопки при любом отзыве прав.
+  if (revokedOther || !enabled || !Object.values(peer.control).some(Boolean)) window.desktop?.remoteInput({ t: 'reset' });
+  addSystem('Управление', `${labelsForControl(type)} ${enabled ? 'выдано' : 'отозвано'}: ${peer.name}`);
+  render();
+}
+function labelsForControl(type) {
+  return ({ keyboard: 'Клавиатура', mouse: 'Мышь', gamepad: 'Геймпад' })[type] || 'Управление';
+}
+function sendPeerInput(peerId, message) {
+  const packet = validateRemoteInput(message);
+  if (!packet || !inputAction || !roomConfig) return;
+  inputAction.send({ t: 'event', packet }, { target: peerId });
+}
+function revokeAllRemoteControls() {
+  for (const peer of peers.values()) {
+    if (!Object.values(peer.control || {}).some(Boolean)) continue;
+    peer.control = controlPermissions();
+    inputAction?.send({ t: 'permission', types: peer.control }, { target: peer.id });
+  }
+  window.desktop?.remoteInput({ t: 'reset' });
+  closeUserContextMenu();
+}
 function renderUsers(list) {
-  for (const [id, row] of rows) if (!list.some((u) => u.id === id)) { row.item.remove(); rows.delete(id); }
+  for (const [id, row] of rows) if (!list.some((u) => u.id === id)) { row.item.remove(); rows.delete(id); if (userContextMenu && !userContextMenu.hidden) closeUserContextMenu(); }
   document.querySelectorAll('.user-volume-pop').forEach((menu) => {
     const row = menu.closest('li');
     const user = list.find((entry) => entry.id === row?.dataset.id);
@@ -984,7 +1142,13 @@ function renderUsers(list) {
       volumeActions.append(percentText, muteButton);
       volumeMenu.append(volumeLabel, volumeActions);
       volumeBox.append(volumeButton, volumeMenu);
-      item.append(label, volumeBox, percent);
+      const menuTrigger = document.createElement('button');
+      menuTrigger.type = 'button';
+      menuTrigger.className = 'user-menu-trigger';
+      menuTrigger.textContent = '⋯';
+      menuTrigger.title = 'Выдать удалённое управление';
+      menuTrigger.setAttribute('aria-label', 'Выдать удалённое управление');
+      item.append(label, volumeBox, percent, menuTrigger);
       volumeMenu.onclick = (event) => event.stopPropagation();
       volumeButton.onclick = () => {
         const open = volumeMenu.hidden;
@@ -994,7 +1158,7 @@ function renderUsers(list) {
       };
       volume.oninput = () => { setVolume(user.id, Number(volume.value)); percent.textContent = volume.value + '%'; percentText.textContent = volume.value + '%'; muteButton.textContent = Number(volume.value) === 0 ? 'Включить звук' : 'Без звука'; };
       $('users').append(item);
-      row = { item, label, volume, percent, volumeBox, volumeMenu, volumeButton, percentText, muteButton };
+      row = { item, label, volume, percent, volumeBox, volumeMenu, volumeButton, percentText, muteButton, menuTrigger };
       rows.set(user.id, row);
     }
     row.item.dataset.id = user.id;
@@ -1004,6 +1168,12 @@ function renderUsers(list) {
     for (const char of user.id) hue = (hue * 31 + char.codePointAt(0)) % 360;
     row.item.style.setProperty('--avatar', `hsl(${hue} 45% 45%)`);
     row.label.textContent = user.text;
+    const hostPeer = peers.get(user.id);
+    row.item.classList.toggle('controlling', !!hostPeer && Object.values(hostPeer.control || {}).some(Boolean));
+    row.menuTrigger.hidden = user.id === myId || user.admin;
+    row.menuTrigger.disabled = user.id === myId || user.admin;
+    row.menuTrigger.onclick = (event) => { event.stopPropagation(); const rect = row.menuTrigger.getBoundingClientRect(); openUserContextMenu(user.id, rect.right, rect.bottom + 5); };
+    row.item.oncontextmenu = (event) => { if (user.id === myId || user.admin) return; event.preventDefault(); openUserContextMenu(user.id, event.clientX, event.clientY); };
     const audible = user.id !== myId && hasVoice(user.id);
     row.volumeBox.hidden = !audible;
     row.volumeButton.disabled = !audible;
@@ -1058,7 +1228,7 @@ function render() {
       signal(p.id, { watch: watching });
       render();
     };
-    tile(p.id, { volumeKey: 'volume:' + p.name, onWatch: toggle(true), onStop: toggle(false), quality: viewQuality, onQuality: setViewQuality, qualitySupported: () => !!p.ver && !isNewer('2.1.4', p.ver) })
+    tile(p.id, { volumeKey: 'volume:' + p.name, onWatch: toggle(true), onStop: toggle(false), quality: viewQuality, onQuality: setViewQuality, qualitySupported: () => !!p.ver && !isNewer('2.1.4', p.ver), control: () => p.watching ? p.controlReceived : controlPermissions(), sendInput: (packet) => sendPeerInput(p.id, packet) })
       .update(p.name, p.watching ? p.streams.get(p.screenId) || null : null, p.watching);
   }
   for (const [key, t] of tiles) if (!used.has(key)) { t.destroy(); tiles.delete(key); }

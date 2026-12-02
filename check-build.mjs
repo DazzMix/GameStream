@@ -11,7 +11,7 @@ const rootPackage = readJson('package.json');
 const rootLock = readJson('package-lock.json');
 
 assert.equal(rootPackage.version, app.version, 'root and app versions differ');
-assert.equal(app.version, '2.2.0', 'unexpected release version');
+assert.equal(app.version, '2.3.2', 'unexpected release version');
 assert.equal(rootLock.version, rootPackage.version, 'root package-lock version differs');
 assert.equal(rootLock.packages[''].version, rootPackage.version, 'root lock root package version differs');
 assert.equal(appLock.version, app.version, 'app package-lock version differs');
@@ -30,7 +30,10 @@ for (const file of [
   'native/audiocap.cpp',
   'app/updater.js',
   'native/keywatch.cpp',
+  'native/remoteinput.cpp',
+  'src/remote.js',
   'native/targets.h',
+  'test/unit.mjs',
 ]) {
   assert.ok(fs.existsSync(path.join(root, file)), `missing required source file: ${file}`);
 }
@@ -48,10 +51,14 @@ for (const control of ['set-game', 'set-dnd', 'hk-overlay', 'hk-dnd', 'sndIn', '
 }
 assert.ok(template.includes('desktop-locked') === false, 'browser-only lock must be applied at runtime');
 assert.ok(builtPage.includes('ТОЛЬКО WINDOWS'), 'browser version must explain native-only controls');
-assert.ok(builtPage.includes('2.2.0'), 'built interface version was not updated');
+assert.ok(builtPage.includes('2.3.0'), 'built interface version was not updated');
+assert.ok(builtPage.includes('Выдать удалённое управление'), 'remote-control participant menu is missing');
 
+const player = fs.readFileSync(path.join(root, 'src/player.js'), 'utf8');
+assert.ok(player.includes("from './remote.js'"), 'player input handlers are not connected to the remote-input protocol');
 assert.ok(app.build.files.includes('index.html'), 'Electron package must include index.html');
 assert.ok(app.build.extraResources.some((item) => item.to === 'audiocap.exe'), 'audiocap.exe is not packaged');
 assert.ok(app.build.extraResources.some((item) => item.to === 'keywatch.exe'), 'keywatch.exe is not packaged');
+assert.ok(app.build.extraResources.some((item) => item.to === 'remoteinput.exe'), 'remoteinput.exe is not packaged');
 
 console.log(`build metadata: OK (v${app.version})`);

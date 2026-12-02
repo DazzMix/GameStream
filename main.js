@@ -9,6 +9,9 @@ const { pathToFileURL } = require('url');
 const helperPath = () => app.isPackaged
   ? path.join(process.resourcesPath, 'audiocap.exe')
   : path.join(__dirname, 'audiocap.exe');
+const remoteInputPath = () => app.isPackaged
+  ? path.join(process.resourcesPath, 'remoteinput.exe')
+  : path.join(__dirname, 'remoteinput.exe');
 
 // просим Chromium не требовать рамку захвата (действует там, где это позволяет Windows)
 app.commandLine.appendSwitch('disable-features', 'WebRtcWgcRequireBorder');
@@ -16,7 +19,8 @@ app.commandLine.appendSwitch('disable-features', 'WebRtcWgcRequireBorder');
 // пробуем аппаратное кодирование и на видеокартах из чёрного списка Chromium
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 
-let win, chosen = null, listed = [], helper = null, overlay = null;
+let win, chosen = null, listed = [], helper = null, overlay = null, remoteBridge = null;
+let remoteBridgeStatus = { ready: false, gamepad: false, reason: 'starting' };
 let helperSpec = null, helperRestart = null;
 const maxHelperRestarts = 2;
 
@@ -194,6 +198,96 @@ function startAudio(sourceId, restartCount = 0) {
   return true;
 }
 
+// Remote input is deliberately isolated from the media capture helpers.
+function updateRemoteBridgeStatus(patch) {
+  remoteBridgeStatus = { ...remoteBridgeStatus, ...patch };
+  if (win && !win.isDestroyed()) win.webContents.send('remote-input-status', remoteBridgeStatus);
+}
+function startRemoteBridge() {
+  if (process.platform !== 'win32') {
+    updateRemoteBridgeStatus({ ready: false, gamepad: false, reason: 'windows-only' });
+    return false;
+  }
+  if (remoteBridge) return true;
+  let child;
+  try { child = spawn(remoteInputPath(), [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }); }
+  catch (error) {
+    updateRemoteBridgeStatus({ ready: false, gamepad: false, reason: 'helper-start-failed' });
+    console.warn('remote input:', error.message);
+    return false;
+  }
+  remoteBridge = child;
+  let pending = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    if (remoteBridge !== child) return;
+    pending += chunk;
+    const lines = pending.split(/\r?\n/);
+    pending = lines.pop() || '';
+    for (const line of lines) {
+      if (line === 'READY') updateRemoteBridgeStatus({ ready: true, reason: null });
+      else if (line === 'GAMEPAD_AVAILABLE' || line === 'GAMEPAD_READY') updateRemoteBridgeStatus({ gamepad: true, gamepadReason: null });
+      else if (line.startsWith('GAMEPAD_UNAVAILABLE')) updateRemoteBridgeStatus({ gamepad: false, gamepadReason: line.slice('GAMEPAD_UNAVAILABLE'.length).trim() || 'unavailable' });
+    }
+  });
+  child.stdin.on('error', () => {});
+  child.on('error', (error) => {
+    if (remoteBridge !== child) return;
+    updateRemoteBridgeStatus({ ready: false, gamepad: false, reason: 'helper-start-failed' });
+    console.warn('remote input:', error.message);
+  });
+  child.on('close', () => {
+    if (remoteBridge !== child) return;
+    remoteBridge = null;
+    remoteTargetSent = null;
+    updateRemoteBridgeStatus({ ready: false, gamepad: false, reason: 'helper-stopped' });
+  });
+  return true;
+}
+function remoteInputLine(message) {
+  if (!message || typeof message !== 'object') return null;
+  const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+  const number = (value) => typeof value === 'number' && Number.isFinite(value);
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  if (message.t === 'reset') return 'R';
+  if (message.t === 'key' && integer(message.vk, 1, 255) && ![0x5b, 0x5c, 0x5d].includes(message.vk) && typeof message.down === 'boolean')
+    return `K ${message.vk} ${message.down ? 1 : 0}`;
+  if (message.t === 'move' && number(message.dx) && number(message.dy))
+    return `M ${Math.round(clamp(message.dx, -1000, 1000))} ${Math.round(clamp(message.dy, -1000, 1000))}`;
+  if (message.t === 'button' && integer(message.button, 0, 4) && typeof message.down === 'boolean')
+    return `B ${message.button} ${message.down ? 1 : 0}`;
+  if (message.t === 'wheel' && number(message.delta)) return `W ${Math.round(clamp(message.delta, -1200, 1200))}`;
+  if (message.t === 'gamepad' && Array.isArray(message.buttons) && message.buttons.length === 17 && Array.isArray(message.axes) && message.axes.length === 4 && message.buttons.every(number) && message.axes.every(number)) {
+    let mask = 0;
+    for (let i = 0; i < 17; i++) if (message.buttons[i] >= 0.5 && i !== 6 && i !== 7) mask |= (1 << i);
+    const lt = Math.round(clamp(message.buttons[6], 0, 1) * 255);
+    const rt = Math.round(clamp(message.buttons[7], 0, 1) * 255);
+    const axes = message.axes.map((value) => clamp(value, -1, 1));
+    return `G ${mask} ${lt} ${rt} ${axes.join(' ')}`;
+  }
+  return null;
+}
+// Куда переводить абсолютный курсор: прямоугольник выбранного экрана (в физических пикселях) или окно по HWND
+let remoteTargetSent = null;
+function remoteTargetLine() {
+  try {
+    const source = listed.find((s) => s.id === chosen);
+    if (!source) return null;
+    const window = /^window:(\d+):/.exec(source.id);
+    if (window) return `T W ${window[1]}`;
+    const display = overlayDisplay();
+    const rect = displays.dipToScreenRect ? displays.dipToScreenRect(null, display.bounds) : display.bounds;
+    return `T S ${Math.round(rect.x)} ${Math.round(rect.y)} ${Math.round(rect.width)} ${Math.round(rect.height)}`;
+  } catch (error) { console.debug(error.message); return null; }
+}
+function stopRemoteBridge() {
+  const child = remoteBridge;
+  remoteBridge = null;
+  if (!child) return;
+  try { if (child.stdin.writable) child.stdin.end('R\n'); } catch (error) { console.debug(error.message); }
+  updateRemoteBridgeStatus({ ready: false, gamepad: false, reason: 'helper-stopped' });
+}
+
 // второй запуск показывает уже открытое окно
 const first = app.requestSingleInstanceLock();
 if (!first) app.exit(0);
@@ -220,12 +314,26 @@ app.whenReady().then(() => {
   const origin = pathToFileURL(page).href;
 
   session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => {
-    done((details.requestingUrl || '').startsWith(origin) && ['media', 'display-capture', 'fullscreen', 'speaker-selection'].includes(permission));
+    done((details.requestingUrl || '').startsWith(origin) && ['media', 'display-capture', 'fullscreen', 'speaker-selection', 'pointerLock'].includes(permission));
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  const fromApp = (e) => e.sender === win.webContents;
+  // окно уже могло быть закрыто (выход из приложения): тогда обращение к win.webContents бросает исключение
+  const fromApp = (e) => { try { return !!win && !win.isDestroyed() && e.sender === win.webContents; } catch { return false; } };
+  ipcMain.handle('remote-input-status', (e) => (fromApp(e) ? remoteBridgeStatus : null));
+  ipcMain.on('remote-input', (e, message) => {
+    if (!fromApp(e) || !remoteBridge?.stdin?.writable) return;
+    if (message?.t === 'abs' && Number.isFinite(message.x) && Number.isFinite(message.y)) {
+      const target = remoteTargetLine();
+      if (target && target !== remoteTargetSent) { remoteTargetSent = target; remoteBridge.stdin.write(target + '\n'); }
+      if (remoteTargetSent) remoteBridge.stdin.write(`A ${Math.min(1, Math.max(0, message.x)).toFixed(5)} ${Math.min(1, Math.max(0, message.y)).toFixed(5)}\n`);
+      return;
+    }
+    const line = remoteInputLine(message);
+    if (line) remoteBridge.stdin.write(line + '\n');
+  });
+  startRemoteBridge();
   ipcMain.handle('sources', async (e) => {
     if (!fromApp(e)) return [];
     const list = () => desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 240, height: 135 } });
@@ -243,6 +351,7 @@ app.whenReady().then(() => {
   ipcMain.handle('choose', (e, id) => {
     if (!fromApp(e) || typeof id !== 'string' || !listed.some((source) => source.id === id)) return false;
     chosen = id;
+    remoteTargetSent = null;
     return true;
   });
   ipcMain.handle('audio-start', (e, id) => {
@@ -332,6 +441,7 @@ app.whenReady().then(() => {
     hideOverlay();
     stopAudio();
     stopKey();
+    stopRemoteBridge();
     win.destroy();
     app.exit(0);
     return true;
@@ -361,6 +471,7 @@ app.whenReady().then(() => {
     recClose();
     stopAudio();
     stopKey();
+    stopRemoteBridge();
     setTimeout(() => app.exit(0), 1500);
     win.destroy();
     app.quit();
@@ -369,4 +480,4 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { stopAudio(); stopKey(); globalShortcut.unregisterAll(); });
+app.on('will-quit', () => { stopAudio(); stopKey(); stopRemoteBridge(); globalShortcut.unregisterAll(); });

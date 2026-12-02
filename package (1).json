@@ -1,6 +1,6 @@
 {
   "name": "p2p",
-  "version": "2.1.6",
+  "version": "2.3.2",
   "description": "GameStream web client and build tools",
   "main": "index.js",
   "scripts": {

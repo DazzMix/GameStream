@@ -48,6 +48,34 @@ await assert.rejects(box.send({ send: async () => { throw new Error('offline'); 
 assert.equal(box.pendingBytes, 0);
 assert.throws(() => createOutbox(1).send({ send: async () => {} }, packet), /очередь отправки переполнена/);
 
+
+// Remote input packets are reduced to a strict, bounded schema before P2P and Win32 input.
+{
+  const remoteSource = fs.readFileSync(path.join(root, 'src/remote.js'), 'utf8');
+  const { CONTROL_TYPES, controlPermissions, keyCodeToVk, validateRemoteInput } = await import(`data:text/javascript,${encodeURIComponent(remoteSource)}`);
+  assert.deepEqual(CONTROL_TYPES, ['keyboard', 'mouse', 'gamepad']);
+  assert.deepEqual(controlPermissions({ keyboard: true, mouse: 1, gamepad: true, extra: true }), { keyboard: true, mouse: false, gamepad: true });
+  assert.equal(keyCodeToVk('KeyW'), 0x57);
+  assert.equal(keyCodeToVk('Digit0'), 0x30);
+  assert.equal(keyCodeToVk('F1'), 0x70);
+  assert.equal(keyCodeToVk('Escape'), 0x1b);
+  assert.equal(keyCodeToVk('NumpadEnter'), 0x0d);
+  assert.equal(keyCodeToVk('MetaLeft'), 0);
+  assert.deepEqual(validateRemoteInput({ t: 'move', dx: 1200, dy: -1400 }), { t: 'move', dx: 1000, dy: -1000 });
+  assert.deepEqual(validateRemoteInput({ t: 'abs', x: 1.5, y: -2 }), { t: 'abs', x: 1, y: 0 });
+  assert.deepEqual(validateRemoteInput({ t: 'abs', x: 0.25, y: 0.5 }), { t: 'abs', x: 0.25, y: 0.5 });
+  assert.equal(validateRemoteInput({ t: 'abs', x: NaN, y: 0 }), null);
+  assert.deepEqual(validateRemoteInput({ t: 'key', vk: 0x57, down: true }), { t: 'key', vk: 0x57, down: true });
+  assert.equal(validateRemoteInput({ t: 'key', vk: 0x5b, down: true }), null);
+  assert.deepEqual(validateRemoteInput({ t: 'button', button: 4, down: false }), { t: 'button', button: 4, down: false });
+  assert.equal(validateRemoteInput({ t: 'button', button: 5, down: true }), null);
+  assert.deepEqual(validateRemoteInput({ t: 'reset' }), { t: 'reset' });
+  assert.equal(validateRemoteInput({ t: 'gamepad', buttons: [0], axes: [0, 0, 0, 0] }), null);
+  const gamepad = validateRemoteInput({ t: 'gamepad', buttons: Array(17).fill(1.5), axes: Array(4).fill(-2) });
+  assert.deepEqual(gamepad.buttons, Array(17).fill(1));
+  assert.deepEqual(gamepad.axes, Array(4).fill(-1));
+}
+
 console.log('unit: OK');
 
 // панель администратора: чистые функции банов и времени
